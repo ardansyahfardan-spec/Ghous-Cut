@@ -1,5 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
-import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 
 export type StoredProject<T = any> = {
@@ -14,6 +12,11 @@ export type StoredProject<T = any> = {
 const browserProjects = new Map<string, StoredProject>();
 const projectSaveQueues = new Map<string, Promise<void>>();
 const isDesktop = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function desktopInvoke<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(command, args);
+}
 
 export function browserPersistenceAvailable(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -128,7 +131,7 @@ async function readStoredProject<T>(file: File, previewOnly = false): Promise<St
 const sortRecent = (projects: StoredProject[]) => projects.sort((a, b) => b.updatedAt - a.updatedAt);
 
 export async function listProjects(): Promise<StoredProject[]> {
-  if (isDesktop()) return sortRecent(await invoke<StoredProject[]>("list_projects"));
+  if (isDesktop()) return sortRecent(await desktopInvoke<StoredProject[]>("list_projects"));
   const root = await browserRoot();
   if (!root) return sortRecent(Array.from(browserProjects.values()));
   const directory = await root.getDirectoryHandle("projects", { create: true });
@@ -142,7 +145,7 @@ export async function listProjects(): Promise<StoredProject[]> {
 }
 
 export async function loadProject<T>(id: string): Promise<StoredProject<T> | null> {
-  if (isDesktop()) return await invoke<StoredProject<T> | null>("load_project", { id });
+  if (isDesktop()) return await desktopInvoke<StoredProject<T> | null>("load_project", { id });
   const root = await browserRoot();
   if (!root) return (browserProjects.get(id) as StoredProject<T> | undefined) ?? null;
   try {
@@ -167,7 +170,7 @@ export async function saveProject<T>(id: string, name: string, clips: T[]): Prom
   };
   if (isDesktop()) {
     const previous = projectSaveQueues.get(id) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(() => invoke<void>("save_project", { project }));
+    const next = previous.catch(() => undefined).then(() => desktopInvoke<void>("save_project", { project }));
     projectSaveQueues.set(id, next);
     try { await next; } finally { if (projectSaveQueues.get(id) === next) projectSaveQueues.delete(id); }
   } else {
@@ -176,13 +179,13 @@ export async function saveProject<T>(id: string, name: string, clips: T[]): Prom
 }
 
 export async function createProject<T>(project: StoredProject<T>): Promise<void> {
-  if (isDesktop()) await invoke("save_project", { project });
+  if (isDesktop()) await desktopInvoke("save_project", { project });
   else await persistBrowserProject(project);
 }
 
 export async function deleteProject(id: string): Promise<void> {
   if (isDesktop()) {
-    await invoke("delete_project", { id });
+    await desktopInvoke("delete_project", { id });
     return;
   }
   browserProjects.delete(id);
@@ -240,12 +243,13 @@ export async function exportProjectFile<T>(project: StoredProject<T>): Promise<b
         })
       }
     };
+    const { save: saveDialog } = await import("@tauri-apps/plugin-dialog");
     const path = await saveDialog({
       defaultPath: `${safeName}.ghcut`,
       filters: [{ name: "Ghous Cut Project", extensions: ["ghcut"] }]
     });
     if (!path) return false;
-    await invoke("write_project_file", { path, content: JSON.stringify(portable, null, 2) });
+    await desktopInvoke("write_project_file", { path, content: JSON.stringify(portable, null, 2) });
     return true;
   }
 
