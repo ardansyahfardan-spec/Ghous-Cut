@@ -71,7 +71,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
         src: c.file ? URL.createObjectURL(c.file) : convertPath(c.path)
       }));
       setClips(restored);
-      setNotice(isDesktop ? "Project restored from local files on this PC." : "Project timeline restored. Re-import its source media in this browser session.");
+      setNotice(isDesktop ? "Project restored from local files on this PC." : "Project and local media restored from this browser.");
     }).catch(() => {
       if (alive) setNotice("Local project storage is unavailable in this browser.");
     }).finally(() => { if (alive) setProjectReady(true); });
