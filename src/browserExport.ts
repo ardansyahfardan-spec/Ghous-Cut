@@ -119,7 +119,6 @@ export async function exportBrowserVideo({
   const audioContext = audioClips.length ? new AudioContextConstructor!() : null;
   const audioDestination = audioContext?.createMediaStreamDestination() ?? null;
   const audioNodes = new Map<string, { element: HTMLMediaElement; gain: GainNode }>();
-  const objectUrls: string[] = [];
   let recorder: MediaRecorder | null = null;
   let frameId = 0;
   let finished = false;
@@ -130,7 +129,6 @@ export async function exportBrowserVideo({
     imageElements.clear();
     if (recorder && recorder.state !== "inactive") recorder.stop();
     if (audioContext && audioContext.state !== "closed") await audioContext.close().catch(() => undefined);
-    objectUrls.forEach(url => URL.revokeObjectURL(url));
   };
 
   try {
@@ -253,11 +251,15 @@ export async function exportBrowserVideo({
     const extension = blob.type.includes("mp4") ? "mp4" : "webm";
     const filename = `ghous-cut-${new Date().toISOString().replace(/[:.]/g, "-")}.${extension}`;
     const url = URL.createObjectURL(blob);
-    objectUrls.push(url);
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = filename;
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
     anchor.click();
+    anchor.remove();
+    // Keep the Blob URL alive long enough for mobile browsers to begin the download.
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
     onProgress?.(1);
     return { filename, mimeType: blob.type, size: blob.size };
   } finally {
