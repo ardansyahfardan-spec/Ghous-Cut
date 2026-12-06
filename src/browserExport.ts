@@ -1,0 +1,250 @@
+export type BrowserExportClip = {
+  id: string;
+  name: string;
+  kind: "video" | "image" | "audio";
+  track: number;
+  start: number;
+  sourceIn: number;
+  duration: number;
+  volume?: number;
+  opacity?: number;
+  src: string;
+};
+
+export type BrowserExportOptions = {
+  clips: BrowserExportClip[];
+  aspectRatio: "16:9" | "9:16" | "1:1";
+  mutedTracks?: number[];
+  onProgress?: (progress: number) => void;
+};
+
+const mimeCandidates = [
+  "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+  "video/mp4",
+  "video/webm;codecs=vp9,opus",
+  "video/webm;codecs=vp8,opus",
+  "video/webm"
+];
+
+function supportedMimeType(): string {
+  if (typeof MediaRecorder === "undefined") {
+    throw new Error("Browser ini belum mendukung perekaman video. Coba browser versi terbaru.");
+  }
+  return mimeCandidates.find(type => MediaRecorder.isTypeSupported(type)) || "";
+}
+
+function canvasSize(aspect: BrowserExportOptions["aspectRatio"]) {
+  if (aspect === "9:16") return { width: 720, height: 1280 };
+  if (aspect === "1:1") return { width: 1080, height: 1080 };
+  return { width: 1280, height: 720 };
+}
+
+function waitForMedia(element: HTMLMediaElement): Promise<void> {
+  if (element.readyState >= 2) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      cleanup();
+      reject(new Error("Media terlalu lama dimuat. Periksa format atau ukuran file."));
+    }, 30_000);
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      element.removeEventListener("canplay", ready);
+      element.removeEventListener("error", failed);
+    };
+    const ready = () => { cleanup(); resolve(); };
+    const failed = () => { cleanup(); reject(new Error("Salah satu file media tidak dapat dibaca browser.")); };
+    element.addEventListener("canplay", ready, { once: true });
+    element.addEventListener("error", failed, { once: true });
+    element.load();
+  });
+}
+
+function drawContained(
+  context: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  sourceWidth: number,
+  sourceHeight: number,
+  width: number,
+  height: number
+) {
+  if (!sourceWidth || !sourceHeight) return;
+  const scale = Math.min(width / sourceWidth, height / sourceHeight);
+  const drawWidth = sourceWidth * scale;
+  const drawHeight = sourceHeight * scale;
+  context.drawImage(source, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
+}
+
+export async function exportBrowserVideo({
+  clips,
+  aspectRatio,
+  mutedTracks = [],
+  onProgress
+}: BrowserExportOptions): Promise<{ filename: string; mimeType: string; size: number }> {
+  const visualClips = clips.filter(clip => clip.kind !== "audio" && clip.src);
+  const audioClips = clips.filter(clip => clip.kind === "audio" && clip.src);
+  if (!clips.length || (!visualClips.length && !audioClips.length)) {
+    throw new Error("Tambahkan media yang masih terhubung ke timeline sebelum export.");
+  }
+
+  const mimeType = supportedMimeType();
+  if (!mimeType) throw new Error("Browser tidak menyediakan format video yang didukung untuk export.");
+
+  const { width, height } = canvasSize(aspectRatio);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d", { alpha: false });
+  if (!context) throw new Error("Canvas video tidak dapat dibuat.");
+
+  const timelineDuration = Math.max(...clips.map(clip => clip.start + clip.duration));
+  if (!Number.isFinite(timelineDuration) || timelineDuration <= 0) {
+    throw new Error("Durasi timeline tidak valid.");
+  }
+
+  const mediaElements = new Map<string, HTMLMediaElement>();
+  const imageElements = new Map<string, HTMLImageElement>();
+  const audioContext = new AudioContext();
+  const audioDestination = audioContext.createMediaStreamDestination();
+  const audioNodes = new Map<string, { element: HTMLMediaElement; gain: GainNode }>();
+  const objectUrls: string[] = [];
+  let recorder: MediaRecorder | null = null;
+  let frameId = 0;
+  let finished = false;
+
+  const cleanup = async () => {
+    cancelAnimationFrame(frameId);
+    mediaElements.forEach(element => { element.pause(); element.removeAttribute("src"); element.load(); });
+    imageElements.clear();
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    if (audioContext.state !== "closed") await audioContext.close().catch(() => undefined);
+    objectUrls.forEach(url => URL.revokeObjectURL(url));
+  };
+
+  try {
+    for (const clip of visualClips) {
+      if (clip.kind === "image") {
+        const image = new Image();
+        image.decoding = "async";
+        image.src = clip.src;
+        await image.decode();
+        imageElements.set(clip.id, image);
+      } else {
+        const video = document.createElement("video");
+        video.src = clip.src;
+        video.preload = "auto";
+        video.playsInline = true;
+        video.muted = true;
+        await waitForMedia(video);
+        mediaElements.set(clip.id, video);
+      }
+    }
+
+    for (const clip of audioClips) {
+      const audio = document.createElement("audio");
+      audio.src = clip.src;
+      audio.preload = "auto";
+      await waitForMedia(audio);
+      const source = audioContext.createMediaElementSource(audio);
+      const gain = audioContext.createGain();
+      gain.gain.value = mutedTracks.includes(clip.track) ? 0 : Math.max(0, Math.min(1, clip.volume ?? 1));
+      source.connect(gain);
+      gain.connect(audioDestination);
+      audioNodes.set(clip.id, { element: audio, gain });
+      mediaElements.set(clip.id, audio);
+    }
+
+    await audioContext.resume();
+    const canvasStream = canvas.captureStream(30);
+    audioDestination.stream.getAudioTracks().forEach(track => canvasStream.addTrack(track));
+    const stream = canvasStream;
+    const chunks: BlobPart[] = [];
+    recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    const recorderDone = new Promise<Blob>((resolve, reject) => {
+      recorder!.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+      recorder!.onstop = () => {
+        const blob = new Blob(chunks, { type: recorder!.mimeType || mimeType || "video/webm" });
+        if (!blob.size) reject(new Error("File hasil export kosong."));
+        else resolve(blob);
+      };
+      recorder!.onerror = () => reject(new Error("Perekaman video gagal di browser."));
+    });
+
+    context.fillStyle = "#000";
+    context.fillRect(0, 0, width, height);
+    recorder.start(500);
+    const startedAt = performance.now();
+    const render = () => {
+      const elapsed = (performance.now() - startedAt) / 1000;
+      const time = Math.min(elapsed, timelineDuration);
+      context.fillStyle = "#000";
+      context.fillRect(0, 0, width, height);
+
+      const activeVisual = visualClips
+        .filter(clip => time >= clip.start && time < clip.start + clip.duration)
+        .sort((a, b) => a.track - b.track || a.start - b.start);
+      for (const clip of activeVisual) {
+        const source = clip.kind === "image" ? imageElements.get(clip.id) : mediaElements.get(clip.id) as HTMLVideoElement | undefined;
+        if (!source) continue;
+        if (clip.kind === "video") {
+          const video = source as HTMLVideoElement;
+          const target = Math.max(0, clip.sourceIn + time - clip.start);
+          if (Math.abs(video.currentTime - target) > 0.35 && Number.isFinite(video.duration)) {
+            try { video.currentTime = Math.min(target, video.duration); } catch { /* Wait for decoder. */ }
+          }
+          if (video.paused && !video.ended) void video.play().catch(() => undefined);
+          if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+            context.globalAlpha = Math.max(0, Math.min(1, clip.opacity ?? 1));
+            drawContained(context, video, video.videoWidth, video.videoHeight, width, height);
+          }
+        } else {
+          const image = source as HTMLImageElement;
+          context.globalAlpha = Math.max(0, Math.min(1, clip.opacity ?? 1));
+          drawContained(context, image, image.naturalWidth, image.naturalHeight, width, height);
+        }
+      }
+      context.globalAlpha = 1;
+
+      for (const clip of audioClips) {
+        const item = audioNodes.get(clip.id);
+        if (!item) continue;
+        const active = time >= clip.start && time < clip.start + clip.duration && !mutedTracks.includes(clip.track);
+        const target = Math.max(0, clip.sourceIn + time - clip.start);
+        if (active) {
+          item.gain.gain.value = Math.max(0, Math.min(1, clip.volume ?? 1));
+          if (Math.abs(item.element.currentTime - target) > 0.3 && Number.isFinite(item.element.duration)) {
+            try { item.element.currentTime = Math.min(target, item.element.duration); } catch { /* Metadata may not be ready. */ }
+          }
+          if (item.element.paused) void item.element.play().catch(() => undefined);
+        } else {
+          item.gain.gain.value = 0;
+          if (!item.element.paused) item.element.pause();
+        }
+      }
+
+      onProgress?.(Math.min(1, time / timelineDuration));
+      if (time >= timelineDuration) {
+        finished = true;
+        mediaElements.forEach(element => element.pause());
+        recorder?.stop();
+        return;
+      }
+      frameId = requestAnimationFrame(render);
+    };
+
+    frameId = requestAnimationFrame(render);
+    const blob = await recorderDone;
+    const extension = blob.type.includes("mp4") ? "mp4" : "webm";
+    const filename = `ghous-cut-${new Date().toISOString().replace(/[:.]/g, "-")}.${extension}`;
+    const url = URL.createObjectURL(blob);
+    objectUrls.push(url);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    onProgress?.(1);
+    return { filename, mimeType: blob.type, size: blob.size };
+  } finally {
+    if (!finished && recorder && recorder.state !== "inactive") recorder.stop();
+    await cleanup();
+  }
+}
