@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { exportBrowserVideo } from "./browserExport";
 import { browserPersistenceAvailable, createProject, deleteProject, exportProjectFile, importProjectFile, listProjects, loadProject, saveProject, type StoredProject } from "./projectStorage";
 import {
   AudioLines, Clapperboard, FilePlus2, Film, FolderOpen, Image as ImageIcon,
@@ -392,7 +393,28 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
 
   const exportVideo = async () => {
     if (!clips.length) return setNotice("Tambahkan media ke timeline sebelum export.");
-    if (!isDesktop) return setNotice("MP4 export tersedia di aplikasi Windows Ghous Cut dengan FFmpeg terpasang.");
+    if (!isDesktop) {
+      try {
+        setExporting(true);
+        setNotice("Menyiapkan media dan merender video dari browser…");
+        const result = await exportBrowserVideo({
+          clips: clips.map(({ id, name, kind, track, start, sourceIn, duration, volume, opacity, src }) => ({
+            id, name, kind, track, start, sourceIn, duration,
+            volume: volume ?? 1, opacity: opacity ?? 1, src
+          })),
+          aspectRatio,
+          mutedTracks,
+          onProgress: progress => setNotice(`Merender video… ${Math.round(progress * 100)}%`)
+        });
+        const sizeMb = (result.size / (1024 * 1024)).toFixed(1);
+        setNotice(`Export selesai: ${result.filename} · ${sizeMb} MB · ${result.mimeType.includes("mp4") ? "MP4" : "WebM"}`);
+      } catch (e) {
+        setNotice(`Export browser gagal: ${String(e)}`);
+      } finally {
+        setExporting(false);
+      }
+      return;
+    }
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const { invoke } = await import("@tauri-apps/api/core");
