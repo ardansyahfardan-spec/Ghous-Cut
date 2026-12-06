@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { open, save } from "@tauri-apps/plugin-dialog";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { browserPersistenceAvailable, createProject, deleteProject, exportProjectFile, importProjectFile, listProjects, loadProject, saveProject, type StoredProject } from "./projectStorage";
 import {
   AudioLines, Clapperboard, FilePlus2, Film, FolderOpen, Image as ImageIcon,
@@ -65,11 +63,12 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
 
   useEffect(() => {
     let alive = true;
-    loadProject<Clip>(projectId).then(project => {
+    loadProject<Clip>(projectId).then(async project => {
       if (!alive || !project) return;
+      const convertPath = isDesktop ? (await import("@tauri-apps/api/core")).convertFileSrc : (path: string) => path;
       const restored = project.clips.map(c => ({
         ...c,
-        src: c.file ? URL.createObjectURL(c.file) : (isDesktop ? convertFileSrc(c.path) : c.src)
+        src: c.file ? URL.createObjectURL(c.file) : convertPath(c.path)
       }));
       setClips(restored);
       setNotice(isDesktop ? "Project restored from local files on this PC." : "Project timeline restored. Re-import its source media in this browser session.");
@@ -193,6 +192,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     for (const clip of clips) {
       cursors.set(clip.track, Math.max(cursors.get(clip.track) ?? 0, clip.start + clip.duration));
     }
+    const convertPath = isDesktop ? (await import("@tauri-apps/api/core")).convertFileSrc : (path: string) => path;
     const newClips: Clip[] = paths.map(path => {
       const kind = kindFrom(path);
       const track = kind === "audio" ? 2 : kind === "image" ? 1 : 0;
@@ -201,7 +201,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
       cursors.set(track, start + duration);
       return {
         id: crypto.randomUUID(), name: basename(path), path,
-        src: isDesktop ? convertFileSrc(path) : path,
+        src: convertPath(path),
         kind, track, start, sourceIn: 0, duration, volume: 1
       };
     });
@@ -263,6 +263,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
   const importMedia = async () => {
     if (!isDesktop) { fileInputRef.current?.click(); return; }
     try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
       const result = await open({
         multiple: true,
         filters: [{ name: "Media", extensions: ["mp4","mov","mkv","webm","avi","m4v","mp3","wav","m4a","aac","flac","ogg","png","jpg","jpeg","webp","gif"] }]
@@ -393,6 +394,8 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     if (!clips.length) return setNotice("Tambahkan media ke timeline sebelum export.");
     if (!isDesktop) return setNotice("MP4 export tersedia di aplikasi Windows Ghous Cut dengan FFmpeg terpasang.");
     try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const { invoke } = await import("@tauri-apps/api/core");
       const output = await save({ defaultPath: `ghous-cut-${projectName.replace(/[^a-z0-9-_ ]/gi, "").trim() || "project"}.mp4`, filters: [{ name: "MP4 Video", extensions: ["mp4"] }] });
       if (!output) return;
       setExporting(true);
