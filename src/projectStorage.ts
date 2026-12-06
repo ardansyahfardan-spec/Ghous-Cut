@@ -131,8 +131,14 @@ const browserRoot = async (): Promise<OpfsDirectoryHandle | null> => {
     storage?: { getDirectory?: () => Promise<OpfsDirectoryHandle> };
   }).storage;
   if (!storage?.getDirectory) return null;
-  const root = await storage.getDirectory();
-  return await root.getDirectoryHandle("ghouscut", { create: true }) as unknown as OpfsDirectoryHandle;
+  try {
+    const root = await storage.getDirectory();
+    return await root.getDirectoryHandle("ghouscut", { create: true }) as unknown as OpfsDirectoryHandle;
+  } catch {
+    // OPFS may be unavailable in private mode or restricted browser contexts.
+    // IndexedDB is the durable fallback for this browser.
+    return null;
+  }
 };
 
 const writeOpfsText = async (directory: OpfsDirectoryHandle, name: string, content: string) => {
