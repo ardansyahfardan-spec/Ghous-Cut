@@ -21,7 +21,97 @@ async function desktopInvoke<T = unknown>(command: string, args?: Record<string,
 export function browserPersistenceAvailable(): boolean {
   if (typeof navigator === "undefined") return false;
   const storage = (navigator as Navigator & { storage?: { getDirectory?: () => Promise<unknown> } }).storage;
-  return typeof storage?.getDirectory === "function";
+  return typeof storage?.getDirectory === "function" || typeof indexedDB !== "undefined";
+}
+
+const DATABASE_NAME = "ghouscut-browser";
+const DATABASE_VERSION = 1;
+const PROJECT_STORE = "projects";
+
+function openBrowserDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") {
+      reject(new Error("Penyimpanan browser tidak didukung."));
+      return;
+    }
+    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains(PROJECT_STORE)) {
+        database.createObjectStore(PROJECT_STORE, { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("Gagal membuka penyimpanan browser."));
+  });
+}
+
+async function readIndexedProject<T>(id: string): Promise<StoredProject<T> | null> {
+  const database = await openBrowserDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = database.transaction(PROJECT_STORE, "readonly").objectStore(PROJECT_STORE).get(id);
+      request.onsuccess = () => resolve((request.result as StoredProject<T> | undefined) ?? null);
+      request.onerror = () => reject(request.error);
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function readAllIndexedProjects(): Promise<StoredProject[]> {
+  const database = await openBrowserDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = database.transaction(PROJECT_STORE, "readonly").objectStore(PROJECT_STORE).getAll();
+      request.onsuccess = () => resolve((request.result as StoredProject[]) ?? []);
+      request.onerror = () => reject(request.error);
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function writeIndexedProject(project: StoredProject): Promise<void> {
+  const database = await openBrowserDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(PROJECT_STORE, "readwrite");
+      transaction.objectStore(PROJECT_STORE).put(project);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error || new Error("Penyimpanan proyek dibatalkan."));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function deleteIndexedProject(id: string): Promise<void> {
+  const database = await openBrowserDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(PROJECT_STORE, "readwrite");
+      transaction.objectStore(PROJECT_STORE).delete(id);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error || new Error("Penghapusan proyek dibatalkan."));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function restoreIndexedProject<T>(project: StoredProject<T>, previewOnly = false): Promise<StoredProject<T>> {
+  let previewRestored = false;
+  const clips = await Promise.all(project.clips.map(async rawClip => {
+    const clip = rawClip as T & { file?: Blob; src?: string; kind?: string };
+    if (!(clip.file instanceof Blob) || (previewOnly && (previewRestored || clip.kind === "audio"))) return { ...clip, src: "" };
+    if (previewOnly) previewRestored = true;
+    const file = clip.file instanceof File ? clip.file : new File([clip.file], "media", { type: clip.file.type });
+    return { ...clip, file, src: URL.createObjectURL(file) };
+  }));
+  return { ...project, clips };
 }
 
 type OpfsWritable = { write(data: string | Blob | ArrayBuffer | Uint8Array): Promise<void>; close(): Promise<void> };
@@ -55,6 +145,19 @@ const writeOpfsText = async (directory: OpfsDirectoryHandle, name: string, conte
 async function persistBrowserProject<T>(project: StoredProject<T>): Promise<void> {
   const root = await browserRoot();
   if (!root) {
+    const clips = await Promise.all(project.clips.map(async rawClip => {
+      const clip = rawClip as T & { name?: string; src?: string; file?: File };
+      let file = clip.file instanceof File ? clip.file : undefined;
+      if (!file && clip.src?.startsWith("blob:")) {
+        const response = await fetch(clip.src);
+        if (response.ok) {
+          const blob = await response.blob();
+          file = new File([blob], clip.name || "media", { type: blob.type });
+        }
+      }
+      return { ...clip, src: "", file };
+    }));
+    await writeIndexedProject({ ...project, clips });
     browserProjects.set(project.id, project);
     return;
   }
@@ -133,7 +236,10 @@ const sortRecent = (projects: StoredProject[]) => projects.sort((a, b) => b.upda
 export async function listProjects(): Promise<StoredProject[]> {
   if (isDesktop()) return sortRecent(await desktopInvoke<StoredProject[]>("list_projects"));
   const root = await browserRoot();
-  if (!root) return sortRecent(Array.from(browserProjects.values()));
+  if (!root) {
+    const projects = await readAllIndexedProjects();
+    return sortRecent(await Promise.all(projects.map(project => restoreIndexedProject(project, true))));
+  }
   const directory = await root.getDirectoryHandle("projects", { create: true });
   const projects: StoredProject[] = [];
   for await (const entry of directory.values()) {
@@ -147,7 +253,13 @@ export async function listProjects(): Promise<StoredProject[]> {
 export async function loadProject<T>(id: string): Promise<StoredProject<T> | null> {
   if (isDesktop()) return await desktopInvoke<StoredProject<T> | null>("load_project", { id });
   const root = await browserRoot();
-  if (!root) return (browserProjects.get(id) as StoredProject<T> | undefined) ?? null;
+  if (!root) {
+    const project = await readIndexedProject<T>(id);
+    if (!project) return (browserProjects.get(id) as StoredProject<T> | undefined) ?? null;
+    const restored = await restoreIndexedProject(project);
+    browserProjects.set(id, restored);
+    return restored;
+  }
   try {
     const directory = await root.getDirectoryHandle("projects");
     const handle = await directory.getFileHandle(`${id}.json`);
@@ -190,7 +302,10 @@ export async function deleteProject(id: string): Promise<void> {
   }
   browserProjects.delete(id);
   const root = await browserRoot();
-  if (!root) return;
+  if (!root) {
+    await deleteIndexedProject(id);
+    return;
+  }
   try {
     const projects = await root.getDirectoryHandle("projects");
     await projects.removeEntry(`${id}.json`);
