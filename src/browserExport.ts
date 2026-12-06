@@ -89,6 +89,10 @@ export async function exportBrowserVideo({
   const mimeType = supportedMimeType();
   if (!mimeType) throw new Error("Browser tidak menyediakan format video yang didukung untuk export.");
 
+  if (typeof document === "undefined" || typeof requestAnimationFrame === "undefined") {
+    throw new Error("Export browser membutuhkan lingkungan halaman yang aktif.");
+  }
+
   const { width, height } = canvasSize(aspectRatio);
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -101,10 +105,19 @@ export async function exportBrowserVideo({
     throw new Error("Durasi timeline tidak valid.");
   }
 
+  if (typeof canvas.captureStream !== "function") {
+    throw new Error("Browser ini belum mendukung ekspor video dari canvas. Coba Chrome atau Safari versi terbaru.");
+  }
+
   const mediaElements = new Map<string, HTMLMediaElement>();
   const imageElements = new Map<string, HTMLImageElement>();
-  const audioContext = new AudioContext();
-  const audioDestination = audioContext.createMediaStreamDestination();
+  const AudioContextConstructor = window.AudioContext ||
+    (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (audioClips.length && !AudioContextConstructor) {
+    throw new Error("Browser ini belum mendukung pemrosesan audio untuk export.");
+  }
+  const audioContext = audioClips.length ? new AudioContextConstructor!() : null;
+  const audioDestination = audioContext?.createMediaStreamDestination() ?? null;
   const audioNodes = new Map<string, { element: HTMLMediaElement; gain: GainNode }>();
   const objectUrls: string[] = [];
   let recorder: MediaRecorder | null = null;
@@ -116,7 +129,7 @@ export async function exportBrowserVideo({
     mediaElements.forEach(element => { element.pause(); element.removeAttribute("src"); element.load(); });
     imageElements.clear();
     if (recorder && recorder.state !== "inactive") recorder.stop();
-    if (audioContext.state !== "closed") await audioContext.close().catch(() => undefined);
+    if (audioContext && audioContext.state !== "closed") await audioContext.close().catch(() => undefined);
     objectUrls.forEach(url => URL.revokeObjectURL(url));
   };
 
@@ -144,21 +157,25 @@ export async function exportBrowserVideo({
       audio.src = clip.src;
       audio.preload = "auto";
       await waitForMedia(audio);
-      const source = audioContext.createMediaElementSource(audio);
-      const gain = audioContext.createGain();
+      const source = audioContext!.createMediaElementSource(audio);
+      const gain = audioContext!.createGain();
       gain.gain.value = mutedTracks.includes(clip.track) ? 0 : Math.max(0, Math.min(1, clip.volume ?? 1));
       source.connect(gain);
-      gain.connect(audioDestination);
+      gain.connect(audioDestination!);
       audioNodes.set(clip.id, { element: audio, gain });
       mediaElements.set(clip.id, audio);
     }
 
-    await audioContext.resume();
+    if (audioContext && audioContext.state !== "running") await audioContext.resume();
     const canvasStream = canvas.captureStream(30);
-    audioDestination.stream.getAudioTracks().forEach(track => canvasStream.addTrack(track));
+    audioDestination?.stream.getAudioTracks().forEach(track => canvasStream.addTrack(track));
     const stream = canvasStream;
     const chunks: BlobPart[] = [];
-    recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    try {
+      recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    } catch {
+      throw new Error("Browser tidak dapat memulai perekaman dengan format yang tersedia.");
+    }
     const recorderDone = new Promise<Blob>((resolve, reject) => {
       recorder!.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
       recorder!.onstop = () => {
