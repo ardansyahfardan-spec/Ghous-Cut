@@ -13,6 +13,10 @@ export type BrowserExportClip = {
   positionY?: number;
   rotation?: number;
   fitMode?: "contain" | "cover";
+  text?: string;
+  textColor?: string;
+  textSize?: number;
+  textBackground?: boolean;
   src: string;
 };
 
