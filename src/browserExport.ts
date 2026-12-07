@@ -224,9 +224,9 @@ export async function exportBrowserVideo({
       if (audioContext.state !== "running") throw new Error("Audio browser belum aktif. Coba mulai export lagi setelah menyentuh tombol Export.");
     }
     throwIfAborted();
-    canvasStream = canvas.captureStream(30);
-    audioDestination?.stream.getAudioTracks().forEach(track => canvasStream.addTrack(track));
-    const stream = canvasStream;
+    const stream = canvas.captureStream(30);
+    canvasStream = stream;
+    audioDestination?.stream.getAudioTracks().forEach(track => stream.addTrack(track));
     const chunks: BlobPart[] = [];
     try {
       recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
