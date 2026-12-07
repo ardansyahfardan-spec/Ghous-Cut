@@ -251,7 +251,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
         relinked.set(missing.id, { ...missing, path: file.name, src, file });
         continue;
       }
-      const track = kind === "audio" ? 2 : kind === "image" ? 1 : 0;
+      const track = kind === "audio" ? 4 : kind === "image" ? 2 : 0;
       const start = cursors.get(track) ?? 0;
       cursors.set(track, start + duration);
       additions.push({
@@ -670,7 +670,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
               const groupIds=new Set(drag.group.map(item=>item.id));
               setClips(old=>old.map(item=>groupIds.has(item.id)?{
                 ...item,start:Math.max(0,nextStart+(item.start-drag.originalStart)),
-                track:Math.max(0,Math.min(2,item.track+trackDelta))
+                track:Math.max(0,Math.min(5,item.track+trackDelta))
               }:item));
             } else if(drag.mode==="trim-start"){
               const originalEnd=drag.originalStart+drag.originalDuration;
