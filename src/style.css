@@ -1199,4 +1199,9 @@ body{min-width:0!important;background:var(--ghous-black)!important}
   .track-label,.track-label-spacer{width:116px}
   .track-label strong{font-size:8px}
 }
-\n\n/* Editable text layers */\n.preview-text-layer{position:absolute;z-index:12;max-width:88%;padding:8px 12px;border-radius:4px;transform:translate(-50%,-50%);font-weight:700;line-height:1.15;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;text-shadow:0 2px 8px rgba(0,0,0,.7)}\n.text-background-toggle{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:#d8cfb8}\n.text-background-toggle input{accent-color:#d8cfb8}\n
+
+
+/* Editable text layers */
+.preview-text-layer{position:absolute;z-index:12;max-width:88%;padding:8px 12px;border-radius:4px;transform:translate(-50%,-50%);font-weight:700;line-height:1.15;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;text-shadow:0 2px 8px rgba(0,0,0,.7)}
+.text-background-toggle{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:#d8cfb8}
+.text-background-toggle input{accent-color:#d8cfb8}
