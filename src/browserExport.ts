@@ -1,7 +1,7 @@
 export type BrowserExportClip = {
   id: string;
   name: string;
-  kind: "video" | "image" | "audio";
+  kind: "video" | "image" | "audio" | "text";
   track: number;
   start: number;
   sourceIn: number;
@@ -123,7 +123,7 @@ export async function exportBrowserVideo({
   onProgress,
   signal
 }: BrowserExportOptions): Promise<{ filename: string; mimeType: string; size: number }> {
-  const visualClips = clips.filter(clip => clip.kind !== "audio" && clip.src);
+  const visualClips = clips.filter(clip => clip.kind === "text" || (clip.kind !== "audio" && clip.src));
   const audioClips = clips.filter(clip => clip.kind === "audio" && clip.src);
   if (!clips.length || (!visualClips.length && !audioClips.length)) {
     throw new Error("Tambahkan media yang masih terhubung ke timeline sebelum export.");
@@ -189,7 +189,7 @@ export async function exportBrowserVideo({
   try {
     for (const clip of visualClips) {
       throwIfAborted();
-      if (clip.kind === "image") {
+      if (clip.kind === "text") continue;\n      if (clip.kind === "image") {
         const image = new Image();
         image.decoding = "async";
         image.src = clip.src;
