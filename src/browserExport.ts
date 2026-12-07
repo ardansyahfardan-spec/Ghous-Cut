@@ -44,6 +44,27 @@ function canvasSize(aspect: BrowserExportOptions["aspectRatio"]) {
   return { width: 1280, height: 720 };
 }
 
+function waitForImage(image: HTMLImageElement, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new DOMException("Export dibatalkan.", "AbortError"));
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => signal?.removeEventListener("abort", aborted);
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve();
+    };
+    const aborted = () => {
+      image.src = "";
+      finish(new DOMException("Export dibatalkan.", "AbortError"));
+    };
+    signal?.addEventListener("abort", aborted, { once: true });
+    image.decode().then(() => finish(), error => finish(error instanceof Error ? error : new Error("Gambar tidak dapat dibaca browser.")));
+  });
+}
+
 function waitForMedia(element: HTMLMediaElement, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(new DOMException("Export dibatalkan.", "AbortError"));
   if (element.readyState >= 2) return Promise.resolve();
@@ -136,9 +157,13 @@ export async function exportBrowserVideo({
     throw new Error("Browser ini belum mendukung pemrosesan audio untuk export.");
   }
   const audioContext = audioClips.length ? new AudioContextConstructor!() : null;
+  // Start/resume audio synchronously from the Export button gesture. Safari may
+  // reject a later resume after asynchronous media preloading has completed.
+  const audioResume = audioContext?.resume().catch(() => undefined);
   const audioDestination = audioContext?.createMediaStreamDestination() ?? null;
   const audioNodes = new Map<string, { element: HTMLMediaElement; gain: GainNode }>();
   let recorder: MediaRecorder | null = null;
+  let canvasStream: MediaStream | null = null;
   let frameId = 0;
   let finished = false;
   let cancelled = false;
@@ -150,6 +175,8 @@ export async function exportBrowserVideo({
     cancelAnimationFrame(frameId);
     mediaElements.forEach(element => { element.pause(); element.removeAttribute("src"); element.load(); });
     imageElements.clear();
+    canvasStream?.getTracks().forEach(track => track.stop());
+    audioDestination?.stream.getTracks().forEach(track => track.stop());
     if (recorder && recorder.state !== "inactive") recorder.stop();
     if (audioContext && audioContext.state !== "closed") await audioContext.close().catch(() => undefined);
   };
@@ -161,7 +188,7 @@ export async function exportBrowserVideo({
         const image = new Image();
         image.decoding = "async";
         image.src = clip.src;
-        await image.decode();
+        await waitForImage(image, signal);
         throwIfAborted();
         imageElements.set(clip.id, image);
       } else {
@@ -191,9 +218,13 @@ export async function exportBrowserVideo({
     }
 
     throwIfAborted();
-    if (audioContext && audioContext.state !== "running") await audioContext.resume();
+    if (audioContext && audioContext.state !== "running") {
+      await audioResume;
+      if (audioContext.state !== "running") await audioContext.resume();
+      if (audioContext.state !== "running") throw new Error("Audio browser belum aktif. Coba mulai export lagi setelah menyentuh tombol Export.");
+    }
     throwIfAborted();
-    const canvasStream = canvas.captureStream(30);
+    canvasStream = canvas.captureStream(30);
     audioDestination?.stream.getAudioTracks().forEach(track => canvasStream.addTrack(track));
     const stream = canvasStream;
     const chunks: BlobPart[] = [];
