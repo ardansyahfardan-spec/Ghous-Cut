@@ -1,7 +1,7 @@
 export type BrowserExportClip = {
   id: string;
   name: string;
-  kind: "video" | "image" | "audio";
+  kind: "video" | "image" | "audio" | "text";
   track: number;
   start: number;
   sourceIn: number;
@@ -13,6 +13,10 @@ export type BrowserExportClip = {
   positionY?: number;
   rotation?: number;
   fitMode?: "contain" | "cover";
+  text?: string;
+  textColor?: string;
+  textSize?: number;
+  textBackground?: boolean;
   src: string;
 };
 
@@ -123,7 +127,7 @@ export async function exportBrowserVideo({
   onProgress,
   signal
 }: BrowserExportOptions): Promise<{ filename: string; mimeType: string; size: number }> {
-  const visualClips = clips.filter(clip => clip.kind !== "audio" && clip.src);
+  const visualClips = clips.filter(clip => clip.kind === "text" || (clip.kind !== "audio" && clip.src));
   const audioClips = clips.filter(clip => clip.kind === "audio" && clip.src);
   if (!clips.length || (!visualClips.length && !audioClips.length)) {
     throw new Error("Tambahkan media yang masih terhubung ke timeline sebelum export.");
@@ -189,6 +193,7 @@ export async function exportBrowserVideo({
   try {
     for (const clip of visualClips) {
       throwIfAborted();
+      if (clip.kind === "text") continue;
       if (clip.kind === "image") {
         const image = new Image();
         image.decoding = "async";
@@ -274,6 +279,29 @@ export async function exportBrowserVideo({
         .filter(clip => time >= clip.start && time < clip.start + clip.duration)
         .sort((a, b) => a.track - b.track || a.start - b.start);
       for (const clip of activeVisual) {
+        if (clip.kind === "text") {
+          const fontSize = Math.max(18, Math.min(180, clip.textSize ?? 48)) * (width / 1080) * Math.max(0.1, clip.transformScale ?? 1);
+          const lines = (clip.text || "Teks baru").split("\n").slice(0, 6);
+          const lineHeight = fontSize * 1.2;
+          const x = width / 2 + ((clip.positionX ?? 0) / 100) * width;
+          const y = height / 2 + ((clip.positionY ?? 0) / 100) * height;
+          context.save();
+          context.globalAlpha = Math.max(0, Math.min(1, clip.opacity ?? 1));
+          context.translate(x, y);
+          context.rotate(((clip.rotation ?? 0) * Math.PI) / 180);
+          context.font = `600 ${fontSize}px Arial, sans-serif`;
+          context.textAlign = "center";
+          context.textBaseline = "middle";
+          if (clip.textBackground) {
+            const maxLine = Math.max(...lines.map(line => context.measureText(line).width));
+            context.fillStyle = "rgba(0,0,0,.62)";
+            context.fillRect(-maxLine / 2 - fontSize * .3, -(lines.length * lineHeight) / 2 - fontSize * .15, maxLine + fontSize * .6, lines.length * lineHeight + fontSize * .3);
+          }
+          context.fillStyle = clip.textColor || "#ffffff";
+          lines.forEach((line, index) => context.fillText(line, 0, (index - (lines.length - 1) / 2) * lineHeight, width * .9));
+          context.restore();
+          continue;
+        }
         const source = clip.kind === "image" ? imageElements.get(clip.id) : mediaElements.get(clip.id) as HTMLVideoElement | undefined;
         if (!source) continue;
         if (clip.kind === "video") {

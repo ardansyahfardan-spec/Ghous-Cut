@@ -9,18 +9,21 @@ import {
   Split, ArrowLeftToLine, ArrowRightToLine
 } from "lucide-react";
 
-type MediaKind = "video" | "image" | "audio";
+type MediaKind = "video" | "image" | "audio" | "text";
 type ProjectAspectRatio = "16:9" | "9:16" | "1:1";
 type Clip = {
   id: string; name: string; path: string; src: string; kind: MediaKind;
   track: number; start: number; sourceIn: number; duration: number; volume?: number; opacity?: number;
-  transformScale?: number; positionX?: number; positionY?: number; rotation?: number; fitMode?: "contain" | "cover"; file?: File;
+  transformScale?: number; positionX?: number; positionY?: number; rotation?: number; fitMode?: "contain" | "cover"; text?: string; textColor?: string; textSize?: number; textBackground?: boolean; waveform?: number[]; file?: File;
 };
 const SCALE = 54;
 const TRACKS = [
-  { id: 0, name: "VIDEO 01", hint: "Main footage", icon: Video },
-  { id: 1, name: "OVERLAY", hint: "Images & B-roll", icon: ImageIcon },
-  { id: 2, name: "AUDIO", hint: "Music & voice", icon: AudioLines }
+  { id: 0, name: "VIDEO MAIN", hint: "Main footage", icon: Video },
+  { id: 1, name: "VIDEO LAYER", hint: "Video overlay", icon: Video },
+  { id: 2, name: "IMAGE / B-ROLL", hint: "Images & cutaways", icon: ImageIcon },
+  { id: 3, name: "GRAPHICS", hint: "Visual layers", icon: Sparkles },
+  { id: 4, name: "AUDIO 01", hint: "Music & ambience", icon: AudioLines },
+  { id: 5, name: "AUDIO 02", hint: "Voice & effects", icon: Music2 }
 ];
 const fmt = (n: number) => {
   const safe = Math.max(0, n);
@@ -33,6 +36,33 @@ const kindFrom = (path: string): MediaKind => {
   return "video";
 };
 const basename = (p: string) => p.split(/[\\/]/).pop() || p;
+
+async function createAudioWaveform(file: File, duration: number): Promise<number[] | undefined> {
+  if (file.size > 20 * 1024 * 1024 || duration > 300) return undefined;
+  const AudioContextConstructor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioContextConstructor) return undefined;
+  const context = new AudioContextConstructor();
+  try {
+    const decoded = await context.decodeAudioData(await file.arrayBuffer());
+    const channel = decoded.getChannelData(0);
+    const bars = 96;
+    const samplesPerBar = Math.max(1, Math.floor(channel.length / bars));
+    const peaks: number[] = [];
+    for (let index = 0; index < bars; index += 1) {
+      const start = index * samplesPerBar;
+      const end = Math.min(channel.length, start + samplesPerBar);
+      let peak = 0;
+      for (let sample = start; sample < end; sample += 1) peak = Math.max(peak, Math.abs(channel[sample]));
+      peaks.push(peak);
+    }
+    const maxPeak = Math.max(...peaks, 0.001);
+    return peaks.map(peak => Math.max(0.06, Math.min(1, peak / maxPeak)));
+  } catch {
+    return undefined;
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+}
 
 function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExportProject }: { projectId: string; projectName: string; aspectRatio: ProjectAspectRatio; onBack: () => void; onExportProject: (project: StoredProject<Clip>) => Promise<void> }) {
   const [clips, setClips] = useState<Clip[]>([]);
@@ -71,7 +101,9 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
       const convertPath = isDesktop ? (await import("@tauri-apps/api/core")).convertFileSrc : (path: string) => path;
       const restored = project.clips.map(c => ({
         ...c,
-        src: c.file ? URL.createObjectURL(c.file) : convertPath(c.path)
+        // Migrate the original three-lane layout without moving media in time.
+        track: c.kind === "audio" && c.track === 2 ? 4 : c.kind === "image" && c.track === 1 ? 2 : c.track,
+        src: c.kind === "text" ? "" : c.file ? URL.createObjectURL(c.file) : convertPath(c.path)
       }));
       setClips(restored);
       setNotice(isDesktop ? "Project restored from local files on this PC." : "Project and local media restored from this browser.");
@@ -104,10 +136,10 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     setSelected(clip.id);setSelectedIds([clip.id]);selectionAnchor.current=clip.id;
   };
   const activeVisualClips = clips.filter(c =>
-    c.track < 2 && c.kind !== "audio" && playhead >= c.start && playhead < c.start + c.duration
+    c.track < 4 && c.kind !== "audio" && playhead >= c.start && playhead < c.start + c.duration
   ).sort((a, b) => a.track - b.track || a.start - b.start);
   const activeAudioClips = clips.filter(c =>
-    c.track === 2 && c.kind === "audio" && playhead >= c.start && playhead < c.start + c.duration
+    c.kind === "audio" && playhead >= c.start && playhead < c.start + c.duration
   );
   const clockClip =
     activeVisualClips.find(c => c.track === 0 && c.kind === "video") ||
@@ -198,7 +230,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     const convertPath = isDesktop ? (await import("@tauri-apps/api/core")).convertFileSrc : (path: string) => path;
     const newClips: Clip[] = paths.map(path => {
       const kind = kindFrom(path);
-      const track = kind === "audio" ? 2 : kind === "image" ? 1 : 0;
+      const track = kind === "audio" ? 4 : kind === "image" ? 2 : 0;
       const start = cursors.get(track) ?? 0;
       const duration = kind === "image" ? 5 : 10;
       cursors.set(track, start + duration);
@@ -234,7 +266,8 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
       const kind = kindFrom(file.name);
       const src = URL.createObjectURL(file);
       const duration = await readBrowserMediaDuration(src, kind);
-      return { file, kind, src, duration };
+      const waveform = kind === "audio" ? await createAudioWaveform(file, duration) : undefined;
+      return { file, kind, src, duration, waveform };
     }));
     const relinked = new Map<string, Clip>();
     const additions: Clip[] = [];
@@ -242,18 +275,18 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     for (const clip of clips) {
       cursors.set(clip.track, Math.max(cursors.get(clip.track) ?? 0, clip.start + clip.duration));
     }
-    for (const { file, kind, src, duration } of prepared) {
+    for (const { file, kind, src, duration, waveform } of prepared) {
       const missing = clips.find(c => !c.src && !relinked.has(c.id) && c.name.toLowerCase() === file.name.toLowerCase());
       if (missing) {
-        relinked.set(missing.id, { ...missing, path: file.name, src, file });
+        relinked.set(missing.id, { ...missing, path: file.name, src, file, waveform });
         continue;
       }
-      const track = kind === "audio" ? 2 : kind === "image" ? 1 : 0;
+      const track = kind === "audio" ? 4 : kind === "image" ? 2 : 0;
       const start = cursors.get(track) ?? 0;
       cursors.set(track, start + duration);
       additions.push({
         id: crypto.randomUUID(), name: file.name, path: file.name, src, file,
-        kind, track, start, sourceIn: 0, duration, volume: 1
+        kind, track, start, sourceIn: 0, duration, volume: 1, waveform
       });
     }
     updateTimeline(old => [...old.map(c => relinked.get(c.id) ?? c), ...additions]);
@@ -277,6 +310,13 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
 
   const updateClip = (id: string, patch: Partial<Clip>) =>
     updateTimeline(old => old.map(c => c.id === id ? { ...c, ...patch } : c));
+
+  const addTextClip = () => {
+    const clip: Clip = { id: crypto.randomUUID(), name: "Teks baru", path: "", src: "", kind: "text", track: 3, start: playhead, sourceIn: 0, duration: 5, text: "Tulis teks di sini", textColor: "#ffffff", textSize: 48, textBackground: false, positionX: 0, positionY: 0 };
+    updateTimeline(old => [...old, clip]);
+    setSelected(clip.id); setSelectedIds([clip.id]);
+    setNotice("Lapisan teks ditambahkan ke jalur Graphics.");
+  };
 
   const splitSelected = () => {
     if (!active) return setNotice("Select a clip first.");
@@ -389,7 +429,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     const group=selectedIds.includes(id)?clips.filter(c=>selectedIds.includes(c.id)):[moving];
     const snappedStart=snapTime(id,start),trackDelta=track-moving.track;
     const groupIds=new Set(group.map(c=>c.id));
-    updateTimeline(old=>old.map(c=>groupIds.has(c.id)?{...c,start:Math.max(0,snappedStart+(c.start-moving.start)),track:Math.max(0,Math.min(2,c.track+trackDelta))}:c));
+    updateTimeline(old=>old.map(c=>groupIds.has(c.id)?{...c,start:Math.max(0,snappedStart+(c.start-moving.start)),track:Math.max(0,Math.min(5,c.track+trackDelta))}:c));
     setDragging(null);
   };
 
@@ -557,7 +597,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
         <div className="asset-list">
           {clips.length === 0 && <div className="empty-assets"><Film size={25}/><p>Your media will appear here</p><span>Import files to begin your project</span></div>}
           {clips.map(c => <button key={c.id} className={`asset-row ${selectedIds.includes(c.id)?"chosen":""}`} onClick={() => {selectClip(c);setPlayhead(c.start);}}>
-            <span className={`asset-icon ${c.kind}`}>{c.kind==="video"?<Video size={16}/>:c.kind==="image"?<ImageIcon size={16}/>:<Music2 size={16}/>}</span>
+            <span className={`asset-icon ${c.kind}`}>{c.kind==="video"?<Video size={16}/>:c.kind==="image"?<ImageIcon size={16}/>:c.kind==="text"?<Pencil size={16}/>:<Music2 size={16}/>}</span>
             <span className="asset-meta"><strong>{c.name}</strong><small>{c.kind.toUpperCase()} · {fmt(c.duration)}</small></span>
           </button>)}
         </div>
@@ -599,6 +639,9 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
                   }} />
               );
             })}
+            {clips.filter(clip => clip.kind === "text" && activeVisualClips.some(activeClip => activeClip.id === clip.id)).map(clip => (
+              <div key={clip.id} className="preview-text-layer" style={{ left: `calc(50% + ${clip.positionX ?? 0}%)`, top: `calc(50% + ${clip.positionY ?? 0}%)`, transform: `translate(-50%, -50%) scale(${clip.transformScale ?? 1}) rotate(${clip.rotation ?? 0}deg)`, color: clip.textColor ?? "#ffffff", fontSize: `clamp(12px, ${(clip.textSize ?? 48) / 10}vw, ${(clip.textSize ?? 48) * 0.55}px)`, background: clip.textBackground ? "rgba(0,0,0,.62)" : "transparent" }}>{clip.text || "Teks baru"}</div>
+            ))}
             {clips.filter(clip => clip.kind === "audio").map(clip => (
               <audio key={clip.id} ref={element => {
                 if (element) mediaRefs.current.set(clip.id, element);
@@ -631,6 +674,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
             <div className="timeline-title"><span className="eyebrow">EDIT</span><h2>Timeline</h2></div>
             <div className="portrait-primary-tools" aria-label="Quick editing tools"><button className="tool-btn" onClick={splitSelected} title="Split clip" aria-label="Split clip"><Scissors size={16}/></button><button className="tool-btn" onClick={copySelected} title="Copy clips" aria-label="Copy clips"><Copy size={16}/></button></div>
              <div className="edit-tools">
+              <button className="tool-btn" onClick={addTextClip} title="Add text layer" aria-label="Add text layer"><Pencil size={16}/><span>Text</span></button>
               <button className="tool-btn" onClick={splitSelected} title="Split clip" aria-label="Split clip"><Scissors size={16}/><span>Split</span></button>
               <button className="tool-btn" onClick={splitAllTracks} title="Split all tracks" aria-label="Split all tracks"><Split size={16}/><span>All</span></button>
               <button className="tool-btn" onClick={copySelected} title="Copy clips" aria-label="Copy clips"><Copy size={16}/><span>Copy</span></button>
@@ -667,7 +711,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
               const groupIds=new Set(drag.group.map(item=>item.id));
               setClips(old=>old.map(item=>groupIds.has(item.id)?{
                 ...item,start:Math.max(0,nextStart+(item.start-drag.originalStart)),
-                track:Math.max(0,Math.min(2,item.track+trackDelta))
+                track:Math.max(0,Math.min(5,item.track+trackDelta))
               }:item));
             } else if(drag.mode==="trim-start"){
               const originalEnd=drag.originalStart+drag.originalDuration;
@@ -756,7 +800,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
                   className={`timeline-clip ${c.kind} ${selectedIds.includes(c.id)?"selected":""}` }
                   style={{left:c.start*scale,width:Math.max(66,c.duration*scale)}}>
                   <span className="clip-trim-handle clip-trim-start" data-trim="trim-start" role="slider" aria-label="Trim clip start"/>
-                  <span className="clip-thumb">{c.kind==="video"?<Film size={13}/>:c.kind==="image"?<ImageIcon size={13}/>:<AudioLines size={13}/>}</span><span className="clip-name">{c.name}</span><span className="clip-duration">{fmt(c.duration)}</span>
+                  <span className="clip-thumb">{c.kind==="video"?<Film size={13}/>:c.kind==="image"?<ImageIcon size={13}/>:c.kind==="text"?<Pencil size={13}/>:<AudioLines size={13}/>}</span>{c.kind === "audio" && c.waveform && <span className="audio-waveform" aria-hidden="true">{c.waveform.map((peak,index)=><i key={index} style={{height:`${Math.max(8,peak*100)}%`}}/>)}</span>}<span className="clip-name">{c.name}</span><span className="clip-duration">{fmt(c.duration)}</span>
                   <span className="clip-trim-handle clip-trim-end" data-trim="trim-end" role="slider" aria-label="Trim clip end"/>
                 </div>)}
               </div>
@@ -779,11 +823,12 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
       <aside className={`inspector-panel panel ${showMobileInspector ? "mobile-open" : ""}`}>
         <div className="panel-heading"><div><span className="eyebrow">PROPERTIES</span><h2>Inspector</h2></div><Settings2 size={17} className="subtle-icon"/></div>
         {active ? <div className="inspector-content">
-          <div className="selected-file"><div className={`selected-file-icon ${active.kind}`}>{active.kind==="video"?<Video/>:active.kind==="image"?<ImageIcon/>:<Music2/>}</div><strong>{active.name}</strong><small>{active.kind.toUpperCase()} CLIP</small></div>
+          <div className="selected-file"><div className={`selected-file-icon ${active.kind}`}>{active.kind==="video"?<Video/>:active.kind==="image"?<ImageIcon/>:active.kind==="text"?<Pencil/>:<Music2/>}</div><strong>{active.name}</strong><small>{active.kind.toUpperCase()} CLIP</small></div>
+          {active.kind === "text" && <div className="property-group"><label>TEXT CONTENT</label><textarea aria-label="Text content" value={active.text ?? ""} onChange={e=>updateClip(active.id,{text:e.target.value,name:e.target.value.trim().slice(0,28)||"Teks baru"})} rows={3} style={{width:"100%",resize:"vertical"}}/><div className="property-input"><span>Text size</span><strong>{active.textSize ?? 48}px</strong></div><input aria-label="Text size" type="range" min="18" max="120" step="1" value={active.textSize ?? 48} onChange={e=>updateClip(active.id,{textSize:Number(e.target.value)})} style={{width:"100%"}}/><div className="property-input"><span>Text color</span><input aria-label="Text color" type="color" value={active.textColor ?? "#ffffff"} onChange={e=>updateClip(active.id,{textColor:e.target.value})}/></div><label className="text-background-toggle"><input type="checkbox" checked={active.textBackground ?? false} onChange={e=>updateClip(active.id,{textBackground:e.target.checked})}/> Background label</label></div>}
           <div className="property-group"><label>POSITION ON TIMELINE</label><div className="property-input"><span>Start</span><strong>{fmt(active.start)}</strong></div><div className="property-input"><span>Duration</span><strong>{fmt(active.duration)}</strong></div><div className="property-input"><span>Track</span><strong>{TRACKS.find(t=>t.id===active.track)?.name}</strong></div></div>
-          <div className="property-group"><label>AUDIO LEVEL</label><div className="property-input"><span>Clip volume</span><strong>{Math.round((active.volume ?? 1) * 100)}%</strong></div><input aria-label="Clip volume" type="range" min="0" max="1" step="0.01" value={active.volume ?? 1} onChange={e=>updateClip(active.id,{volume:Number(e.target.value)})} style={{width:"100%"}}/><button className="wide-action" onClick={()=>updateClip(active.id,{volume:0})}>Mute clip</button><button className="wide-action" onClick={()=>updateClip(active.id,{volume:1})}>Reset volume</button></div>
-          {active.kind !== "audio" && <div className="property-group"><label>VIDEO OPACITY</label><div className="property-input"><span>Opacity</span><strong>{Math.round((active.opacity ?? 1) * 100)}%</strong></div><input aria-label="Video opacity" type="range" min="0" max="1" step="0.01" value={active.opacity ?? 1} onChange={e=>updateClip(active.id,{opacity:Number(e.target.value)})} style={{width:"100%"}}/><button className="wide-action" onClick={()=>updateClip(active.id,{opacity:1})}>Reset opacity</button></div>}
-          {!isDesktop && active.kind !== "audio" && <div className="property-group"><label>TRANSFORM & CROP</label><div className="property-input"><span>Frame</span><strong>{active.fitMode === "cover" ? "Fill / Crop" : "Fit"}</strong></div><div style={{display:"flex",gap:6}}><button className="wide-action" style={{flex:1}} onClick={()=>updateClip(active.id,{fitMode:"contain"})}>Fit</button><button className="wide-action" style={{flex:1}} onClick={()=>updateClip(active.id,{fitMode:"cover"})}>Fill / Crop</button></div><div className="property-input"><span>Zoom</span><strong>{Math.round((active.transformScale ?? 1) * 100)}%</strong></div><input aria-label="Zoom clip" type="range" min="0.5" max="3" step="0.01" value={active.transformScale ?? 1} onChange={e=>updateClip(active.id,{transformScale:Number(e.target.value)})} style={{width:"100%"}}/><div className="property-input"><span>Horizontal</span><strong>{active.positionX ?? 0}%</strong></div><input aria-label="Posisi horizontal" type="range" min="-50" max="50" step="1" value={active.positionX ?? 0} onChange={e=>updateClip(active.id,{positionX:Number(e.target.value)})} style={{width:"100%"}}/><div className="property-input"><span>Vertical</span><strong>{active.positionY ?? 0}%</strong></div><input aria-label="Posisi vertikal" type="range" min="-50" max="50" step="1" value={active.positionY ?? 0} onChange={e=>updateClip(active.id,{positionY:Number(e.target.value)})} style={{width:"100%"}}/><div className="property-input"><span>Rotation</span><strong>{active.rotation ?? 0}°</strong></div><input aria-label="Rotasi klip" type="range" min="-180" max="180" step="1" value={active.rotation ?? 0} onChange={e=>updateClip(active.id,{rotation:Number(e.target.value)})} style={{width:"100%"}}/><button className="wide-action" onClick={()=>updateClip(active.id,{transformScale:1,positionX:0,positionY:0,rotation:0,fitMode:"contain"})}>Reset transform</button></div>}<div className="property-group"><label>TRIM RANGE</label><div className="property-input"><span>Source in</span><strong>{fmt(active.sourceIn)}</strong></div><div className="property-input"><span>Source out</span><strong>{fmt(active.sourceIn+active.duration)}</strong></div><p className="helper-text">Use the trim buttons above the timeline at the playhead position.</p></div>
+          {active.kind !== "text" && <div className="property-group"><label>AUDIO LEVEL</label><div className="property-input"><span>Clip volume</span><strong>{Math.round((active.volume ?? 1) * 100)}%</strong></div><input aria-label="Clip volume" type="range" min="0" max="1" step="0.01" value={active.volume ?? 1} onChange={e=>updateClip(active.id,{volume:Number(e.target.value)})} style={{width:"100%"}}/><button className="wide-action" onClick={()=>updateClip(active.id,{volume:0})}>Mute clip</button><button className="wide-action" onClick={()=>updateClip(active.id,{volume:1})}>Reset volume</button></div>}
+          {active.kind !== "audio" && active.kind !== "text" && <div className="property-group"><label>VIDEO OPACITY</label><div className="property-input"><span>Opacity</span><strong>{Math.round((active.opacity ?? 1) * 100)}%</strong></div><input aria-label="Video opacity" type="range" min="0" max="1" step="0.01" value={active.opacity ?? 1} onChange={e=>updateClip(active.id,{opacity:Number(e.target.value)})} style={{width:"100%"}}/><button className="wide-action" onClick={()=>updateClip(active.id,{opacity:1})}>Reset opacity</button></div>}
+          {!isDesktop && active.kind !== "audio" && <div className="property-group"><label>TRANSFORM & CROP</label>{active.kind !== "text" && <><div className="property-input"><span>Frame</span><strong>{active.fitMode === "cover" ? "Fill / Crop" : "Fit"}</strong></div><div style={{display:"flex",gap:6}}><button className="wide-action" style={{flex:1}} onClick={()=>updateClip(active.id,{fitMode:"contain"})}>Fit</button><button className="wide-action" style={{flex:1}} onClick={()=>updateClip(active.id,{fitMode:"cover"})}>Fill / Crop</button></div></>}<div className="property-input"><span>Zoom</span><strong>{Math.round((active.transformScale ?? 1) * 100)}%</strong></div><input aria-label="Zoom clip" type="range" min="0.5" max="3" step="0.01" value={active.transformScale ?? 1} onChange={e=>updateClip(active.id,{transformScale:Number(e.target.value)})} style={{width:"100%"}}/><div className="property-input"><span>Horizontal</span><strong>{active.positionX ?? 0}%</strong></div><input aria-label="Posisi horizontal" type="range" min="-50" max="50" step="1" value={active.positionX ?? 0} onChange={e=>updateClip(active.id,{positionX:Number(e.target.value)})} style={{width:"100%"}}/><div className="property-input"><span>Vertical</span><strong>{active.positionY ?? 0}%</strong></div><input aria-label="Posisi vertikal" type="range" min="-50" max="50" step="1" value={active.positionY ?? 0} onChange={e=>updateClip(active.id,{positionY:Number(e.target.value)})} style={{width:"100%"}}/><div className="property-input"><span>Rotation</span><strong>{active.rotation ?? 0}°</strong></div><input aria-label="Rotasi klip" type="range" min="-180" max="180" step="1" value={active.rotation ?? 0} onChange={e=>updateClip(active.id,{rotation:Number(e.target.value)})} style={{width:"100%"}}/><button className="wide-action" onClick={()=>updateClip(active.id,{transformScale:1,positionX:0,positionY:0,rotation:0,fitMode:"contain"})}>Reset transform</button></div>}<div className="property-group"><label>TRIM RANGE</label><div className="property-input"><span>Source in</span><strong>{fmt(active.sourceIn)}</strong></div><div className="property-input"><span>Source out</span><strong>{fmt(active.sourceIn+active.duration)}</strong></div><p className="helper-text">Use the trim buttons above the timeline at the playhead position.</p></div>
           <div className="property-group"><label>QUICK ACTIONS</label><button className="wide-action" onClick={()=>{setPlayhead(active.start);setNotice("Playhead moved to clip start.");}}>Go to clip start</button><button className="wide-action" onClick={()=>{setPlayhead(active.start+active.duration);setNotice("Playhead moved to clip end.");}}>Go to clip end</button></div>
         </div> : <div className="inspector-empty"><MousePointer2 size={24}/><strong>Nothing selected</strong><span>Select a clip to inspect its properties</span></div>}
         <div className="ai-card"><div className="ai-card-title"><Sparkles size={15}/><strong>Audio enhancement</strong><span className="beta-pill">BETA</span></div><p>Reduce steady background noise in your exported video using FFmpeg denoising.</p><label className="toggle-row"><span><Volume2 size={15}/> Noise reduction</span><input type="checkbox" checked={denoise} onChange={e=>setDenoise(e.target.checked)}/><i/></label></div>
@@ -1024,7 +1069,8 @@ export default function App() {
         </article>)}
       </div>}
     </section>
-    <input ref={projectFileInputRef} type="file" accept=".ghcut,application/json" hidden onChange={e => { const file = e.target.files?.[0]; if (file) void importProject(file); e.currentTarget.value = ""; }} />\n    {creating && <div className="project-modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) setCreating(false); }}>
+    <input ref={projectFileInputRef} type="file" accept=".ghcut,application/json" hidden onChange={e => { const file = e.target.files?.[0]; if (file) void importProject(file); e.currentTarget.value = ""; }} />
+    {creating && <div className="project-modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) setCreating(false); }}>
       <form className="project-modal" onSubmit={e => { e.preventDefault(); void startProject(); }}>
         <div className="modal-heading"><div><span className="library-kicker">NEW CREATION</span><h2>Buat proyek baru</h2></div><button type="button" onClick={() => setCreating(false)} aria-label="Tutup"><X size={18}/></button></div>
         <label className="project-name-field">Nama proyek<input autoFocus value={draftName} onChange={e => setDraftName(e.target.value)} placeholder="Contoh: Video Liburan" maxLength={70}/></label>
