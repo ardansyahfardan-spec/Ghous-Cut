@@ -46,6 +46,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
   const [playing, setPlaying] = useState(false);
   const [denoise, setDenoise] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const exportAbortController = useRef<AbortController | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showMobileInspector, setShowMobileInspector] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; clipId: string } | null>(null);
@@ -396,6 +397,8 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     if (!isDesktop) {
       try {
         setExporting(true);
+        const controller = new AbortController();
+        exportAbortController.current = controller;
         setNotice("Menyiapkan media dan merender video dari browser…");
         let lastReportedProgress = -1;
         const result = await exportBrowserVideo({
@@ -405,6 +408,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
           })),
           aspectRatio,
           mutedTracks,
+          signal: controller.signal,
           onProgress: progress => {
             const percent = Math.round(progress * 100);
             if (percent !== lastReportedProgress) {
@@ -416,8 +420,10 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
         const sizeMb = (result.size / (1024 * 1024)).toFixed(1);
         setNotice(`Export selesai: ${result.filename} · ${sizeMb} MB · ${result.mimeType.includes("mp4") ? "MP4" : "WebM"}`);
       } catch (e) {
-        setNotice(`Export browser gagal: ${String(e)}`);
+        if (e instanceof DOMException && e.name === "AbortError") setNotice("Export dibatalkan. File hasil render tidak disimpan.");
+        else setNotice(`Export browser gagal: ${String(e)}`);
       } finally {
+        exportAbortController.current = null;
         setExporting(false);
       }
       return;
@@ -538,7 +544,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     <header className="topbar">
       <div className="brand"><button className="back-home" onClick={onBack} title="Kembali ke daftar proyek"><ArrowLeft size={16}/></button><div className="brand-mark"><BrandLogo size={22}/></div><span>ghous<span className="brand-accent">cut</span></span><span className="version">BETA 0.1</span></div>
       <div className="project-name"><span className="live-dot"/> {projectName} <ChevronDown size={14}/></div>
-      <div className="top-actions"><button className="btn ghost shortcut-help-btn" onClick={() => setShowShortcuts(true)} title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><CircleHelp size={16}/><span>Shortcuts</span></button><button className="btn ghost import-action" onClick={importMedia} title="Import media" aria-label="Import media"><FolderOpen size={15}/><span>Import</span></button><button className="btn ghost mobile-properties-action" onClick={() => setShowMobileInspector(value => !value)} title="Clip properties" aria-label="Clip properties"><Settings2 size={16}/></button><button className="btn ghost save-action" onClick={() => { void onExportProject({ id: projectId, name: projectName, clips, aspectRatio, createdAt: Date.now(), updatedAt: Date.now() }); setNotice("Project file saved."); }} title="Save project file" aria-label="Save project"><Save size={15}/><span>Save</span></button><button className="btn primary export-action" onClick={exportVideo} disabled={exporting} title="Export video"><Download size={15}/><span>{exporting ? "Rendering…" : "Export"}</span></button></div>
+      <div className="top-actions"><button className="btn ghost shortcut-help-btn" onClick={() => setShowShortcuts(true)} title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><CircleHelp size={16}/><span>Shortcuts</span></button><button className="btn ghost import-action" onClick={importMedia} title="Import media" aria-label="Import media"><FolderOpen size={15}/><span>Import</span></button><button className="btn ghost mobile-properties-action" onClick={() => setShowMobileInspector(value => !value)} title="Clip properties" aria-label="Clip properties"><Settings2 size={16}/></button><button className="btn ghost save-action" onClick={() => { void onExportProject({ id: projectId, name: projectName, clips, aspectRatio, createdAt: Date.now(), updatedAt: Date.now() }); setNotice("Project file saved."); }} title="Save project file" aria-label="Save project"><Save size={15}/><span>Save</span></button><button className="btn primary export-action" onClick={exportVideo} disabled={exporting} title="Export video"><Download size={15}/><span>{exporting ? "Rendering…" : "Export"}</span></button>{exporting && !isDesktop && <button className="btn ghost export-cancel-action" onClick={() => exportAbortController.current?.abort()} title="Batalkan export" aria-label="Batalkan export"><X size={15}/><span>Cancel</span></button>}</div>
     </header>
 
     <main className="workspace">
