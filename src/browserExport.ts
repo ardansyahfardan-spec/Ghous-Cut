@@ -16,6 +16,7 @@ export type BrowserExportOptions = {
   aspectRatio: "16:9" | "9:16" | "1:1";
   mutedTracks?: number[];
   onProgress?: (progress: number) => void;
+  signal?: AbortSignal;
 };
 
 const mimeCandidates = [
@@ -39,7 +40,8 @@ function canvasSize(aspect: BrowserExportOptions["aspectRatio"]) {
   return { width: 1280, height: 720 };
 }
 
-function waitForMedia(element: HTMLMediaElement): Promise<void> {
+function waitForMedia(element: HTMLMediaElement, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new DOMException("Export dibatalkan.", "AbortError"));
   if (element.readyState >= 2) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => {
@@ -50,9 +52,12 @@ function waitForMedia(element: HTMLMediaElement): Promise<void> {
       window.clearTimeout(timer);
       element.removeEventListener("canplay", ready);
       element.removeEventListener("error", failed);
+      signal?.removeEventListener("abort", aborted);
     };
     const ready = () => { cleanup(); resolve(); };
     const failed = () => { cleanup(); reject(new Error("Salah satu file media tidak dapat dibaca browser.")); };
+    const aborted = () => { cleanup(); reject(new DOMException("Export dibatalkan.", "AbortError")); };
+    signal?.addEventListener("abort", aborted, { once: true });
     element.addEventListener("canplay", ready, { once: true });
     element.addEventListener("error", failed, { once: true });
     element.load();
@@ -78,7 +83,8 @@ export async function exportBrowserVideo({
   clips,
   aspectRatio,
   mutedTracks = [],
-  onProgress
+  onProgress,
+  signal
 }: BrowserExportOptions): Promise<{ filename: string; mimeType: string; size: number }> {
   const visualClips = clips.filter(clip => clip.kind !== "audio" && clip.src);
   const audioClips = clips.filter(clip => clip.kind === "audio" && clip.src);
@@ -122,6 +128,10 @@ export async function exportBrowserVideo({
   let recorder: MediaRecorder | null = null;
   let frameId = 0;
   let finished = false;
+  let cancelled = false;
+  const throwIfAborted = () => {
+    if (signal?.aborted) throw new DOMException("Export dibatalkan.", "AbortError");
+  };
 
   const cleanup = async () => {
     cancelAnimationFrame(frameId);
@@ -133,11 +143,13 @@ export async function exportBrowserVideo({
 
   try {
     for (const clip of visualClips) {
+      throwIfAborted();
       if (clip.kind === "image") {
         const image = new Image();
         image.decoding = "async";
         image.src = clip.src;
         await image.decode();
+        throwIfAborted();
         imageElements.set(clip.id, image);
       } else {
         const video = document.createElement("video");
@@ -145,16 +157,17 @@ export async function exportBrowserVideo({
         video.preload = "auto";
         video.playsInline = true;
         video.muted = true;
-        await waitForMedia(video);
+        await waitForMedia(video, signal);
         mediaElements.set(clip.id, video);
       }
     }
 
     for (const clip of audioClips) {
+      throwIfAborted();
       const audio = document.createElement("audio");
       audio.src = clip.src;
       audio.preload = "auto";
-      await waitForMedia(audio);
+      await waitForMedia(audio, signal);
       const source = audioContext!.createMediaElementSource(audio);
       const gain = audioContext!.createGain();
       gain.gain.value = mutedTracks.includes(clip.track) ? 0 : Math.max(0, Math.min(1, clip.volume ?? 1));
@@ -164,6 +177,7 @@ export async function exportBrowserVideo({
       mediaElements.set(clip.id, audio);
     }
 
+    throwIfAborted();
     if (audioContext && audioContext.state !== "running") await audioContext.resume();
     const canvasStream = canvas.captureStream(30);
     audioDestination?.stream.getAudioTracks().forEach(track => canvasStream.addTrack(track));
@@ -187,8 +201,16 @@ export async function exportBrowserVideo({
     context.fillStyle = "#000";
     context.fillRect(0, 0, width, height);
     recorder.start(500);
+    const handleAbort = () => {
+      cancelled = true;
+      cancelAnimationFrame(frameId);
+      mediaElements.forEach(element => element.pause());
+      if (recorder && recorder.state !== "inactive") recorder.stop();
+    };
+    signal?.addEventListener("abort", handleAbort, { once: true });
     const startedAt = performance.now();
     const render = () => {
+      if (cancelled) return;
       const elapsed = (performance.now() - startedAt) / 1000;
       const time = Math.min(elapsed, timelineDuration);
       context.fillStyle = "#000";
@@ -248,6 +270,8 @@ export async function exportBrowserVideo({
 
     frameId = requestAnimationFrame(render);
     const blob = await recorderDone;
+    signal?.removeEventListener("abort", handleAbort);
+    if (cancelled || signal?.aborted) throw new DOMException("Export dibatalkan.", "AbortError");
     const extension = blob.type.includes("mp4") ? "mp4" : "webm";
     const filename = `ghous-cut-${new Date().toISOString().replace(/[:.]/g, "-")}.${extension}`;
     const url = URL.createObjectURL(blob);
