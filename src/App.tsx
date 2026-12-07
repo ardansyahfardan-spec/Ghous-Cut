@@ -14,7 +14,7 @@ type ProjectAspectRatio = "16:9" | "9:16" | "1:1";
 type Clip = {
   id: string; name: string; path: string; src: string; kind: MediaKind;
   track: number; start: number; sourceIn: number; duration: number; volume?: number; opacity?: number;
-  transformScale?: number; positionX?: number; positionY?: number; rotation?: number; fitMode?: "contain" | "cover"; text?: string; textColor?: string; textSize?: number; textBackground?: boolean; file?: File;
+  transformScale?: number; positionX?: number; positionY?: number; rotation?: number; fitMode?: "contain" | "cover"; text?: string; textColor?: string; textSize?: number; textBackground?: boolean; waveform?: number[]; file?: File;
 };
 const SCALE = 54;
 const TRACKS = [
@@ -247,10 +247,10 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     for (const clip of clips) {
       cursors.set(clip.track, Math.max(cursors.get(clip.track) ?? 0, clip.start + clip.duration));
     }
-    for (const { file, kind, src, duration } of prepared) {
+    for (const { file, kind, src, duration, waveform } of prepared) {
       const missing = clips.find(c => !c.src && !relinked.has(c.id) && c.name.toLowerCase() === file.name.toLowerCase());
       if (missing) {
-        relinked.set(missing.id, { ...missing, path: file.name, src, file });
+        relinked.set(missing.id, { ...missing, path: file.name, src, file, waveform });
         continue;
       }
       const track = kind === "audio" ? 4 : kind === "image" ? 2 : 0;
@@ -772,7 +772,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
                   className={`timeline-clip ${c.kind} ${selectedIds.includes(c.id)?"selected":""}` }
                   style={{left:c.start*scale,width:Math.max(66,c.duration*scale)}}>
                   <span className="clip-trim-handle clip-trim-start" data-trim="trim-start" role="slider" aria-label="Trim clip start"/>
-                  <span className="clip-thumb">{c.kind==="video"?<Film size={13}/>:c.kind==="image"?<ImageIcon size={13}/>:c.kind==="text"?<Pencil size={13}/>:<AudioLines size={13}/>}</span><span className="clip-name">{c.name}</span><span className="clip-duration">{fmt(c.duration)}</span>
+                  <span className="clip-thumb">{c.kind==="video"?<Film size={13}/>:c.kind==="image"?<ImageIcon size={13}/>:c.kind==="text"?<Pencil size={13}/>:<AudioLines size={13}/>}</span>{c.kind === "audio" && c.waveform && <span className="audio-waveform" aria-hidden="true">{c.waveform.map((peak,index)=><i key={index} style={{height:`${Math.max(8,peak*100)}%`}}/>)}</span>}<span className="clip-name">{c.name}</span><span className="clip-duration">{fmt(c.duration)}</span>
                   <span className="clip-trim-handle clip-trim-end" data-trim="trim-end" role="slider" aria-label="Trim clip end"/>
                 </div>)}
               </div>
