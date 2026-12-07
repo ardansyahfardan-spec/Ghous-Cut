@@ -179,6 +179,7 @@ export async function exportBrowserVideo({
 
     throwIfAborted();
     if (audioContext && audioContext.state !== "running") await audioContext.resume();
+    throwIfAborted();
     const canvasStream = canvas.captureStream(30);
     audioDestination?.stream.getAudioTracks().forEach(track => canvasStream.addTrack(track));
     const stream = canvasStream;
@@ -208,6 +209,7 @@ export async function exportBrowserVideo({
       if (recorder && recorder.state !== "inactive") recorder.stop();
     };
     signal?.addEventListener("abort", handleAbort, { once: true });
+    if (signal?.aborted) handleAbort();
     const startedAt = performance.now();
     const render = () => {
       if (cancelled) return;
