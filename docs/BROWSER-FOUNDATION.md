@@ -47,6 +47,13 @@ The current repository already has a React + TypeScript + Vite front end and a T
 - Verify on iPhone Safari, Android Chrome, and desktop Chromium/Firefox.
 - Measure memory use and export feasibility before adding advanced effects.
 
+### Browser prototype progress
+
+- Browser-local project/media persistence now uses OPFS with an IndexedDB fallback.
+- Browser export uses Canvas + MediaRecorder and Web Audio where supported; output format depends on the browser codec support and rendering runs in real time.
+- Browser clip transform MVP: zoom, horizontal/vertical position, and rotation. These values are applied in both browser preview and browser export. The existing Windows native export path remains unchanged and does not yet render these browser transform properties.
+- Transform/crop behavior still requires hands-on validation on iPhone Safari, Android Chrome, and desktop browsers before the browser edition can be considered ready.
+
 ### Phase 1 — usable editor
 - Multi-track timeline, overlays, waveform, undo/redo, crop, transform, opacity, volume, titles, and basic transitions.
 - Local autosave and project relinking.
