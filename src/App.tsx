@@ -18,9 +18,12 @@ type Clip = {
 };
 const SCALE = 54;
 const TRACKS = [
-  { id: 0, name: "VIDEO 01", hint: "Main footage", icon: Video },
-  { id: 1, name: "OVERLAY", hint: "Images & B-roll", icon: ImageIcon },
-  { id: 2, name: "AUDIO", hint: "Music & voice", icon: AudioLines }
+  { id: 0, name: "VIDEO MAIN", hint: "Main footage", icon: Video },
+  { id: 1, name: "VIDEO LAYER", hint: "Video overlay", icon: Video },
+  { id: 2, name: "IMAGE / B-ROLL", hint: "Images & cutaways", icon: ImageIcon },
+  { id: 3, name: "GRAPHICS", hint: "Visual layers", icon: Sparkles },
+  { id: 4, name: "AUDIO 01", hint: "Music & ambience", icon: AudioLines },
+  { id: 5, name: "AUDIO 02", hint: "Voice & effects", icon: Music2 }
 ];
 const fmt = (n: number) => {
   const safe = Math.max(0, n);
@@ -104,10 +107,10 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     setSelected(clip.id);setSelectedIds([clip.id]);selectionAnchor.current=clip.id;
   };
   const activeVisualClips = clips.filter(c =>
-    c.track < 2 && c.kind !== "audio" && playhead >= c.start && playhead < c.start + c.duration
+    c.track < 4 && c.kind !== "audio" && playhead >= c.start && playhead < c.start + c.duration
   ).sort((a, b) => a.track - b.track || a.start - b.start);
   const activeAudioClips = clips.filter(c =>
-    c.track === 2 && c.kind === "audio" && playhead >= c.start && playhead < c.start + c.duration
+    c.kind === "audio" && playhead >= c.start && playhead < c.start + c.duration
   );
   const clockClip =
     activeVisualClips.find(c => c.track === 0 && c.kind === "video") ||
@@ -198,7 +201,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     const convertPath = isDesktop ? (await import("@tauri-apps/api/core")).convertFileSrc : (path: string) => path;
     const newClips: Clip[] = paths.map(path => {
       const kind = kindFrom(path);
-      const track = kind === "audio" ? 2 : kind === "image" ? 1 : 0;
+      const track = kind === "audio" ? 4 : kind === "image" ? 2 : 0;
       const start = cursors.get(track) ?? 0;
       const duration = kind === "image" ? 5 : 10;
       cursors.set(track, start + duration);
@@ -389,7 +392,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     const group=selectedIds.includes(id)?clips.filter(c=>selectedIds.includes(c.id)):[moving];
     const snappedStart=snapTime(id,start),trackDelta=track-moving.track;
     const groupIds=new Set(group.map(c=>c.id));
-    updateTimeline(old=>old.map(c=>groupIds.has(c.id)?{...c,start:Math.max(0,snappedStart+(c.start-moving.start)),track:Math.max(0,Math.min(2,c.track+trackDelta))}:c));
+    updateTimeline(old=>old.map(c=>groupIds.has(c.id)?{...c,start:Math.max(0,snappedStart+(c.start-moving.start)),track:Math.max(0,Math.min(5,c.track+trackDelta))}:c));
     setDragging(null);
   };
 
