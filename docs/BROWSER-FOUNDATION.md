@@ -84,3 +84,17 @@ The current repository already has a React + TypeScript + Vite front end and a T
 ## Current decision
 
 Use Concat as the primary engine/codebase reference, CapCraft as the mobile interaction reference, and ImageFlow as the browser UX reference. Do not merge all three codebases. First isolate and test browser-compatible engine components; build the web shell in the existing Ghous Cut React project.
+
+### Manual device test checklist (not yet executed)
+
+Run this against a preview build on each target browser before merging:
+
+1. Create a new project, import one short video, one image, and one audio file.
+2. Add all three to the timeline; verify preview, seek, trim, and track mute.
+3. Select the image and video clips; test Fit, Fill/Crop, zoom, horizontal/vertical position, rotation, opacity, and reset. Confirm preview and exported framing match.
+4. Export a 5–10 second project. Confirm the downloaded file opens, has picture and sound, and uses the extension matching its actual container (MP4 or WebM).
+5. Cancel an export during media preparation and again during rendering. Confirm no partial output is presented as a finished file and a new export can start afterward.
+6. Save the project, reload the page, reopen it, and verify local media still resolves.
+7. Repeat on iPhone Safari, Android Chrome, and desktop Chromium/Firefox. Record browser/OS versions, output format, and any memory or playback failures.
+
+Do not treat a successful CI build as completion of this checklist. GitHub Actions currently builds the pull-request artifact but intentionally skips deployment for pull requests, so the live main website remains unchanged.
