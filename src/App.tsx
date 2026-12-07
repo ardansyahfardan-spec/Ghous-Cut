@@ -815,7 +815,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     <footer className="statusbar"><div><span className="status-led"/> {notice}</div><div><WandSparkles size={13}/> GHOUS CUT <span className="status-sep">|</span> LOCAL WORKSPACE</div></footer>
     <input ref={fileInputRef} type="file" multiple accept="video/*,audio/*,image/*" hidden onChange={e=>{
       const files=Array.from(e.target.files||[]);
-      void addBrowserFiles(files).then(() => setNotice("Media tersimpan lokal. Browser preview mode; ekspor MP4 tersedia di aplikasi Windows."));
+      void addBrowserFiles(files).then(() => setNotice("Media tersimpan lokal. Edit klip di timeline, lalu export langsung dari browser."));
       e.currentTarget.value="";
     }}/>
   </div>;
