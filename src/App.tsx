@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { open, save } from "@tauri-apps/plugin-dialog";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { exportBrowserVideo } from "./browserExport";
 import { browserPersistenceAvailable, createProject, deleteProject, exportProjectFile, importProjectFile, listProjects, loadProject, saveProject, type StoredProject } from "./projectStorage";
 import {
   AudioLines, Clapperboard, FilePlus2, Film, FolderOpen, Image as ImageIcon,
@@ -14,7 +13,8 @@ type MediaKind = "video" | "image" | "audio";
 type ProjectAspectRatio = "16:9" | "9:16" | "1:1";
 type Clip = {
   id: string; name: string; path: string; src: string; kind: MediaKind;
-  track: number; start: number; sourceIn: number; duration: number; volume?: number; opacity?: number; file?: File;
+  track: number; start: number; sourceIn: number; duration: number; volume?: number; opacity?: number;
+  transformScale?: number; positionX?: number; positionY?: number; rotation?: number; fitMode?: "contain" | "cover"; file?: File;
 };
 const SCALE = 54;
 const TRACKS = [
@@ -47,6 +47,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
   const [playing, setPlaying] = useState(false);
   const [denoise, setDenoise] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const exportAbortController = useRef<AbortController | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showMobileInspector, setShowMobileInspector] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; clipId: string } | null>(null);
@@ -65,14 +66,15 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
 
   useEffect(() => {
     let alive = true;
-    loadProject<Clip>(projectId).then(project => {
+    loadProject<Clip>(projectId).then(async project => {
       if (!alive || !project) return;
+      const convertPath = isDesktop ? (await import("@tauri-apps/api/core")).convertFileSrc : (path: string) => path;
       const restored = project.clips.map(c => ({
         ...c,
-        src: c.file ? URL.createObjectURL(c.file) : (isDesktop ? convertFileSrc(c.path) : c.src)
+        src: c.file ? URL.createObjectURL(c.file) : convertPath(c.path)
       }));
       setClips(restored);
-      setNotice(isDesktop ? "Project restored from local files on this PC." : "Project timeline restored. Re-import its source media in this browser session.");
+      setNotice(isDesktop ? "Project restored from local files on this PC." : "Project and local media restored from this browser.");
     }).catch(() => {
       if (alive) setNotice("Local project storage is unavailable in this browser.");
     }).finally(() => { if (alive) setProjectReady(true); });
@@ -193,6 +195,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     for (const clip of clips) {
       cursors.set(clip.track, Math.max(cursors.get(clip.track) ?? 0, clip.start + clip.duration));
     }
+    const convertPath = isDesktop ? (await import("@tauri-apps/api/core")).convertFileSrc : (path: string) => path;
     const newClips: Clip[] = paths.map(path => {
       const kind = kindFrom(path);
       const track = kind === "audio" ? 2 : kind === "image" ? 1 : 0;
@@ -201,7 +204,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
       cursors.set(track, start + duration);
       return {
         id: crypto.randomUUID(), name: basename(path), path,
-        src: isDesktop ? convertFileSrc(path) : path,
+        src: convertPath(path),
         kind, track, start, sourceIn: 0, duration, volume: 1
       };
     });
@@ -263,6 +266,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
   const importMedia = async () => {
     if (!isDesktop) { fileInputRef.current?.click(); return; }
     try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
       const result = await open({
         multiple: true,
         filters: [{ name: "Media", extensions: ["mp4","mov","mkv","webm","avi","m4v","mp3","wav","m4a","aac","flac","ogg","png","jpg","jpeg","webp","gif"] }]
@@ -391,8 +395,44 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
 
   const exportVideo = async () => {
     if (!clips.length) return setNotice("Tambahkan media ke timeline sebelum export.");
-    if (!isDesktop) return setNotice("MP4 export tersedia di aplikasi Windows Ghous Cut dengan FFmpeg terpasang.");
+    if (!isDesktop) {
+      try {
+        setExporting(true);
+        const controller = new AbortController();
+        exportAbortController.current = controller;
+        setNotice("Menyiapkan media dan merender video dari browser…");
+        let lastReportedProgress = -1;
+        const result = await exportBrowserVideo({
+          clips: clips.map(({ id, name, kind, track, start, sourceIn, duration, volume, opacity, transformScale, positionX, positionY, rotation, fitMode, src }) => ({
+            id, name, kind, track, start, sourceIn, duration,
+            volume: volume ?? 1, opacity: opacity ?? 1, transformScale: transformScale ?? 1,
+            positionX: positionX ?? 0, positionY: positionY ?? 0, rotation: rotation ?? 0, fitMode: fitMode ?? "contain", src
+          })),
+          aspectRatio,
+          mutedTracks,
+          signal: controller.signal,
+          onProgress: progress => {
+            const percent = Math.round(progress * 100);
+            if (percent !== lastReportedProgress) {
+              lastReportedProgress = percent;
+              setNotice(`Merender video… ${percent}%`);
+            }
+          }
+        });
+        const sizeMb = (result.size / (1024 * 1024)).toFixed(1);
+        setNotice(`Export selesai: ${result.filename} · ${sizeMb} MB · ${result.mimeType.includes("mp4") ? "MP4" : "WebM"}`);
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") setNotice("Export dibatalkan. File hasil render tidak disimpan.");
+        else setNotice(`Export browser gagal: ${String(e)}`);
+      } finally {
+        exportAbortController.current = null;
+        setExporting(false);
+      }
+      return;
+    }
     try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const { invoke } = await import("@tauri-apps/api/core");
       const output = await save({ defaultPath: `ghous-cut-${projectName.replace(/[^a-z0-9-_ ]/gi, "").trim() || "project"}.mp4`, filters: [{ name: "MP4 Video", extensions: ["mp4"] }] });
       if (!output) return;
       setExporting(true);
@@ -506,7 +546,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     <header className="topbar">
       <div className="brand"><button className="back-home" onClick={onBack} title="Kembali ke daftar proyek"><ArrowLeft size={16}/></button><div className="brand-mark"><BrandLogo size={22}/></div><span>ghous<span className="brand-accent">cut</span></span><span className="version">BETA 0.1</span></div>
       <div className="project-name"><span className="live-dot"/> {projectName} <ChevronDown size={14}/></div>
-      <div className="top-actions"><button className="btn ghost shortcut-help-btn" onClick={() => setShowShortcuts(true)} title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><CircleHelp size={16}/><span>Shortcuts</span></button><button className="btn ghost import-action" onClick={importMedia} title="Import media" aria-label="Import media"><FolderOpen size={15}/><span>Import</span></button><button className="btn ghost mobile-properties-action" onClick={() => setShowMobileInspector(value => !value)} title="Clip properties" aria-label="Clip properties"><Settings2 size={16}/></button><button className="btn ghost save-action" onClick={() => { void onExportProject({ id: projectId, name: projectName, clips, aspectRatio, createdAt: Date.now(), updatedAt: Date.now() }); setNotice("Project file saved."); }} title="Save project file" aria-label="Save project"><Save size={15}/><span>Save</span></button><button className="btn primary export-action" onClick={exportVideo} disabled={exporting} title="Export video"><Download size={15}/><span>{exporting ? "Rendering…" : "Export"}</span></button></div>
+      <div className="top-actions"><button className="btn ghost shortcut-help-btn" onClick={() => setShowShortcuts(true)} title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><CircleHelp size={16}/><span>Shortcuts</span></button><button className="btn ghost import-action" onClick={importMedia} title="Import media" aria-label="Import media"><FolderOpen size={15}/><span>Import</span></button><button className="btn ghost mobile-properties-action" onClick={() => setShowMobileInspector(value => !value)} title="Clip properties" aria-label="Clip properties"><Settings2 size={16}/></button><button className="btn ghost save-action" onClick={() => { void onExportProject({ id: projectId, name: projectName, clips, aspectRatio, createdAt: Date.now(), updatedAt: Date.now() }); setNotice("Project file saved."); }} title="Save project file" aria-label="Save project"><Save size={15}/><span>Save</span></button><button className="btn primary export-action" onClick={exportVideo} disabled={exporting} title="Export video"><Download size={15}/><span>{exporting ? "Rendering…" : "Export"}</span></button>{exporting && !isDesktop && <button className="btn ghost export-cancel-action" onClick={() => exportAbortController.current?.abort()} title="Batalkan export" aria-label="Batalkan export"><X size={15}/><span>Cancel</span></button>}</div>
     </header>
 
     <main className="workspace">
@@ -531,16 +571,17 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
             {!currentPreview && <div className="preview-empty"><div className="preview-logo"><Clapperboard size={30}/></div><strong>Your story starts here</strong><span>Import a clip and select it in the timeline</span></div>}
             {clips.filter(clip => clip.kind === "video" || clip.kind === "image").map(clip => {
               const isActive = activeVisualClips.some(activeClip => activeClip.id === clip.id);
+              const transform = isDesktop ? "none" : `translate(${clip.positionX ?? 0}%, ${clip.positionY ?? 0}%) scale(${clip.transformScale ?? 1}) rotate(${clip.rotation ?? 0}deg)`;
               if (clip.kind === "image") return (
                 <img key={clip.id} src={clip.src} className="preview-media preview-layer image-preview"
-                  style={{ zIndex: clip.track + 1, visibility: isActive ? "visible" : "hidden" }} alt={clip.name}/>
+                  style={{ zIndex: clip.track + 1, opacity: clip.opacity ?? 1, transform, objectFit: !isDesktop && clip.fitMode === "cover" ? "cover" : "contain", visibility: isActive ? "visible" : "hidden" }} alt={clip.name}/>
               );
               return (
                 <video key={clip.id} ref={element => {
                   if (element) mediaRefs.current.set(clip.id, element);
                   else mediaRefs.current.delete(clip.id);
                 }} src={clip.src} className="preview-media preview-layer"
-                  style={{ zIndex: clip.track + 1, opacity: clip.opacity ?? 1, visibility: isActive ? "visible" : "hidden" }}
+                  style={{ zIndex: clip.track + 1, opacity: clip.opacity ?? 1, transform, objectFit: !isDesktop && clip.fitMode === "cover" ? "cover" : "contain", visibility: isActive ? "visible" : "hidden" }}
                   muted={false} playsInline preload={isActive ? "auto" : "metadata"}
                   onLoadedMetadata={e => {
                     const d = e.currentTarget.duration;
@@ -741,7 +782,8 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
           <div className="selected-file"><div className={`selected-file-icon ${active.kind}`}>{active.kind==="video"?<Video/>:active.kind==="image"?<ImageIcon/>:<Music2/>}</div><strong>{active.name}</strong><small>{active.kind.toUpperCase()} CLIP</small></div>
           <div className="property-group"><label>POSITION ON TIMELINE</label><div className="property-input"><span>Start</span><strong>{fmt(active.start)}</strong></div><div className="property-input"><span>Duration</span><strong>{fmt(active.duration)}</strong></div><div className="property-input"><span>Track</span><strong>{TRACKS.find(t=>t.id===active.track)?.name}</strong></div></div>
           <div className="property-group"><label>AUDIO LEVEL</label><div className="property-input"><span>Clip volume</span><strong>{Math.round((active.volume ?? 1) * 100)}%</strong></div><input aria-label="Clip volume" type="range" min="0" max="1" step="0.01" value={active.volume ?? 1} onChange={e=>updateClip(active.id,{volume:Number(e.target.value)})} style={{width:"100%"}}/><button className="wide-action" onClick={()=>updateClip(active.id,{volume:0})}>Mute clip</button><button className="wide-action" onClick={()=>updateClip(active.id,{volume:1})}>Reset volume</button></div>
-          {active.kind !== "audio" && <div className="property-group"><label>VIDEO OPACITY</label><div className="property-input"><span>Opacity</span><strong>{Math.round((active.opacity ?? 1) * 100)}%</strong></div><input aria-label="Video opacity" type="range" min="0" max="1" step="0.01" value={active.opacity ?? 1} onChange={e=>updateClip(active.id,{opacity:Number(e.target.value)})} style={{width:"100%"}}/><button className="wide-action" onClick={()=>updateClip(active.id,{opacity:1})}>Reset opacity</button></div>}<div className="property-group"><label>TRIM RANGE</label><div className="property-input"><span>Source in</span><strong>{fmt(active.sourceIn)}</strong></div><div className="property-input"><span>Source out</span><strong>{fmt(active.sourceIn+active.duration)}</strong></div><p className="helper-text">Use the trim buttons above the timeline at the playhead position.</p></div>
+          {active.kind !== "audio" && <div className="property-group"><label>VIDEO OPACITY</label><div className="property-input"><span>Opacity</span><strong>{Math.round((active.opacity ?? 1) * 100)}%</strong></div><input aria-label="Video opacity" type="range" min="0" max="1" step="0.01" value={active.opacity ?? 1} onChange={e=>updateClip(active.id,{opacity:Number(e.target.value)})} style={{width:"100%"}}/><button className="wide-action" onClick={()=>updateClip(active.id,{opacity:1})}>Reset opacity</button></div>}
+          {!isDesktop && active.kind !== "audio" && <div className="property-group"><label>TRANSFORM & CROP</label><div className="property-input"><span>Frame</span><strong>{active.fitMode === "cover" ? "Fill / Crop" : "Fit"}</strong></div><div style={{display:"flex",gap:6}}><button className="wide-action" style={{flex:1}} onClick={()=>updateClip(active.id,{fitMode:"contain"})}>Fit</button><button className="wide-action" style={{flex:1}} onClick={()=>updateClip(active.id,{fitMode:"cover"})}>Fill / Crop</button></div><div className="property-input"><span>Zoom</span><strong>{Math.round((active.transformScale ?? 1) * 100)}%</strong></div><input aria-label="Zoom clip" type="range" min="0.5" max="3" step="0.01" value={active.transformScale ?? 1} onChange={e=>updateClip(active.id,{transformScale:Number(e.target.value)})} style={{width:"100%"}}/><div className="property-input"><span>Horizontal</span><strong>{active.positionX ?? 0}%</strong></div><input aria-label="Posisi horizontal" type="range" min="-50" max="50" step="1" value={active.positionX ?? 0} onChange={e=>updateClip(active.id,{positionX:Number(e.target.value)})} style={{width:"100%"}}/><div className="property-input"><span>Vertical</span><strong>{active.positionY ?? 0}%</strong></div><input aria-label="Posisi vertikal" type="range" min="-50" max="50" step="1" value={active.positionY ?? 0} onChange={e=>updateClip(active.id,{positionY:Number(e.target.value)})} style={{width:"100%"}}/><div className="property-input"><span>Rotation</span><strong>{active.rotation ?? 0}°</strong></div><input aria-label="Rotasi klip" type="range" min="-180" max="180" step="1" value={active.rotation ?? 0} onChange={e=>updateClip(active.id,{rotation:Number(e.target.value)})} style={{width:"100%"}}/><button className="wide-action" onClick={()=>updateClip(active.id,{transformScale:1,positionX:0,positionY:0,rotation:0,fitMode:"contain"})}>Reset transform</button></div>}<div className="property-group"><label>TRIM RANGE</label><div className="property-input"><span>Source in</span><strong>{fmt(active.sourceIn)}</strong></div><div className="property-input"><span>Source out</span><strong>{fmt(active.sourceIn+active.duration)}</strong></div><p className="helper-text">Use the trim buttons above the timeline at the playhead position.</p></div>
           <div className="property-group"><label>QUICK ACTIONS</label><button className="wide-action" onClick={()=>{setPlayhead(active.start);setNotice("Playhead moved to clip start.");}}>Go to clip start</button><button className="wide-action" onClick={()=>{setPlayhead(active.start+active.duration);setNotice("Playhead moved to clip end.");}}>Go to clip end</button></div>
         </div> : <div className="inspector-empty"><MousePointer2 size={24}/><strong>Nothing selected</strong><span>Select a clip to inspect its properties</span></div>}
         <div className="ai-card"><div className="ai-card-title"><Sparkles size={15}/><strong>Audio enhancement</strong><span className="beta-pill">BETA</span></div><p>Reduce steady background noise in your exported video using FFmpeg denoising.</p><label className="toggle-row"><span><Volume2 size={15}/> Noise reduction</span><input type="checkbox" checked={denoise} onChange={e=>setDenoise(e.target.checked)}/><i/></label></div>
@@ -773,7 +815,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     <footer className="statusbar"><div><span className="status-led"/> {notice}</div><div><WandSparkles size={13}/> GHOUS CUT <span className="status-sep">|</span> LOCAL WORKSPACE</div></footer>
     <input ref={fileInputRef} type="file" multiple accept="video/*,audio/*,image/*" hidden onChange={e=>{
       const files=Array.from(e.target.files||[]);
-      void addBrowserFiles(files).then(() => setNotice("Media tersimpan lokal. Browser preview mode; ekspor MP4 tersedia di aplikasi Windows."));
+      void addBrowserFiles(files).then(() => setNotice("Media tersimpan lokal. Edit klip di timeline, lalu export langsung dari browser."));
       e.currentTarget.value="";
     }}/>
   </div>;
