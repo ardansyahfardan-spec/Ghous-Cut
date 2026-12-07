@@ -8,6 +8,10 @@ export type BrowserExportClip = {
   duration: number;
   volume?: number;
   opacity?: number;
+  transformScale?: number;
+  positionX?: number;
+  positionY?: number;
+  rotation?: number;
   src: string;
 };
 
@@ -64,19 +68,28 @@ function waitForMedia(element: HTMLMediaElement, signal?: AbortSignal): Promise<
   });
 }
 
-function drawContained(
+function drawTransformed(
   context: CanvasRenderingContext2D,
   source: CanvasImageSource,
   sourceWidth: number,
   sourceHeight: number,
   width: number,
-  height: number
+  height: number,
+  clip: BrowserExportClip
 ) {
   if (!sourceWidth || !sourceHeight) return;
-  const scale = Math.min(width / sourceWidth, height / sourceHeight);
+  const fitScale = Math.min(width / sourceWidth, height / sourceHeight);
+  const scale = fitScale * Math.max(0.1, Math.min(5, clip.transformScale ?? 1));
   const drawWidth = sourceWidth * scale;
   const drawHeight = sourceHeight * scale;
-  context.drawImage(source, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
+  context.save();
+  context.translate(
+    width / 2 + (Math.max(-100, Math.min(100, clip.positionX ?? 0)) / 100) * width,
+    height / 2 + (Math.max(-100, Math.min(100, clip.positionY ?? 0)) / 100) * height
+  );
+  context.rotate(((clip.rotation ?? 0) * Math.PI) / 180);
+  context.drawImage(source, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+  context.restore();
 }
 
 export async function exportBrowserVideo({
@@ -233,12 +246,12 @@ export async function exportBrowserVideo({
           if (video.paused && !video.ended) void video.play().catch(() => undefined);
           if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
             context.globalAlpha = Math.max(0, Math.min(1, clip.opacity ?? 1));
-            drawContained(context, video, video.videoWidth, video.videoHeight, width, height);
+            drawTransformed(context, video, video.videoWidth, video.videoHeight, width, height, clip);
           }
         } else {
           const image = source as HTMLImageElement;
           context.globalAlpha = Math.max(0, Math.min(1, clip.opacity ?? 1));
-          drawContained(context, image, image.naturalWidth, image.naturalHeight, width, height);
+          drawTransformed(context, image, image.naturalWidth, image.naturalHeight, width, height, clip);
         }
       }
       context.globalAlpha = 1;
