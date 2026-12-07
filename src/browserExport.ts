@@ -189,7 +189,8 @@ export async function exportBrowserVideo({
   try {
     for (const clip of visualClips) {
       throwIfAborted();
-      if (clip.kind === "text") continue;\n      if (clip.kind === "image") {
+      if (clip.kind === "text") continue;
+      if (clip.kind === "image") {
         const image = new Image();
         image.decoding = "async";
         image.src = clip.src;
