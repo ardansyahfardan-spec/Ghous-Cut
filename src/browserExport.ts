@@ -58,7 +58,7 @@ function waitForImage(image: HTMLImageElement, signal?: AbortSignal): Promise<vo
       else resolve();
     };
     const aborted = () => {
-      image.src = "";
+      image.removeAttribute("src");
       finish(new DOMException("Export dibatalkan.", "AbortError"));
     };
     signal?.addEventListener("abort", aborted, { once: true });
@@ -178,7 +178,7 @@ export async function exportBrowserVideo({
   const cleanup = async () => {
     cancelAnimationFrame(frameId);
     mediaElements.forEach(element => { element.pause(); element.removeAttribute("src"); element.load(); });
-    imageElements.forEach(image => { image.src = ""; });
+    imageElements.forEach(image => { image.removeAttribute("src"); });
     imageElements.clear();
     canvasStream?.getTracks().forEach(track => track.stop());
     audioDestination?.stream.getTracks().forEach(track => track.stop());
