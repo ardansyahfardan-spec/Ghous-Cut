@@ -1205,3 +1205,10 @@ body{min-width:0!important;background:var(--ghous-black)!important}
 .preview-text-layer{position:absolute;z-index:12;max-width:88%;padding:8px 12px;border-radius:4px;transform:translate(-50%,-50%);font-weight:700;line-height:1.15;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;text-shadow:0 2px 8px rgba(0,0,0,.7)}
 .text-background-toggle{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:#d8cfb8}
 .text-background-toggle input{accent-color:#d8cfb8}
+
+
+.timeline-clip.audio{overflow:hidden}
+.audio-waveform{position:absolute;left:8px;right:8px;bottom:5px;height:22px;display:flex;align-items:center;gap:1px;opacity:.72;pointer-events:none}
+.audio-waveform i{display:block;flex:1;min-width:1px;border-radius:2px;background:#d8cfb8}
+.timeline-clip.audio .clip-name,.timeline-clip.audio .clip-duration,.timeline-clip.audio .clip-thumb{position:relative;z-index:1}
+.timeline-clip.audio .clip-name{background:rgba(12,13,15,.72);border-radius:2px;padding:1px 3px}
