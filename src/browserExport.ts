@@ -167,6 +167,7 @@ export async function exportBrowserVideo({
   const audioNodes = new Map<string, { element: HTMLMediaElement; gain: GainNode }>();
   let recorder: MediaRecorder | null = null;
   let canvasStream: MediaStream | null = null;
+  let abortHandler: (() => void) | null = null;
   let frameId = 0;
   let finished = false;
   let cancelled = false;
@@ -258,6 +259,7 @@ export async function exportBrowserVideo({
       mediaElements.forEach(element => element.pause());
       if (recorder && recorder.state !== "inactive") recorder.stop();
     };
+    abortHandler = handleAbort;
     signal?.addEventListener("abort", handleAbort, { once: true });
     if (signal?.aborted) handleAbort();
     const startedAt = performance.now();
@@ -323,6 +325,7 @@ export async function exportBrowserVideo({
     frameId = requestAnimationFrame(render);
     const blob = await recorderDone;
     signal?.removeEventListener("abort", handleAbort);
+    abortHandler = null;
     if (cancelled || signal?.aborted) throw new DOMException("Export dibatalkan.", "AbortError");
     const extension = blob.type.includes("mp4") ? "mp4" : "webm";
     const filename = `ghous-cut-${new Date().toISOString().replace(/[:.]/g, "-")}.${extension}`;
@@ -339,6 +342,7 @@ export async function exportBrowserVideo({
     onProgress?.(1);
     return { filename, mimeType: blob.type, size: blob.size };
   } finally {
+    if (abortHandler) signal?.removeEventListener("abort", abortHandler);
     if (!finished && recorder && recorder.state !== "inactive") recorder.stop();
     await cleanup();
   }
