@@ -74,6 +74,8 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
       const convertPath = isDesktop ? (await import("@tauri-apps/api/core")).convertFileSrc : (path: string) => path;
       const restored = project.clips.map(c => ({
         ...c,
+        // Migrate the original three-lane layout without moving media in time.
+        track: c.kind === "audio" && c.track === 2 ? 4 : c.kind === "image" && c.track === 1 ? 2 : c.track,
         src: c.file ? URL.createObjectURL(c.file) : convertPath(c.path)
       }));
       setClips(restored);
