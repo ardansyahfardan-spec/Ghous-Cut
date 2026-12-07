@@ -612,7 +612,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
               );
             })}
             {clips.filter(clip => clip.kind === "text" && activeVisualClips.some(activeClip => activeClip.id === clip.id)).map(clip => (
-              <div key={clip.id} className="preview-text-layer" style={{ left: `calc(50% + ${clip.positionX ?? 0}%)`, top: `calc(50% + ${clip.positionY ?? 0}%)`, color: clip.textColor ?? "#ffffff", fontSize: `clamp(12px, ${(clip.textSize ?? 48) / 10}vw, ${(clip.textSize ?? 48) * 0.55}px)`, background: clip.textBackground ? "rgba(0,0,0,.62)" : "transparent" }}>{clip.text || "Teks baru"}</div>
+              <div key={clip.id} className="preview-text-layer" style={{ left: `calc(50% + ${clip.positionX ?? 0}%)`, top: `calc(50% + ${clip.positionY ?? 0}%)`, transform: `translate(-50%, -50%) scale(${clip.transformScale ?? 1}) rotate(${clip.rotation ?? 0}deg)`, color: clip.textColor ?? "#ffffff", fontSize: `clamp(12px, ${(clip.textSize ?? 48) / 10}vw, ${(clip.textSize ?? 48) * 0.55}px)`, background: clip.textBackground ? "rgba(0,0,0,.62)" : "transparent" }}>{clip.text || "Teks baru"}</div>
             ))}
             {clips.filter(clip => clip.kind === "audio").map(clip => (
               <audio key={clip.id} ref={element => {
