@@ -37,6 +37,33 @@ const kindFrom = (path: string): MediaKind => {
 };
 const basename = (p: string) => p.split(/[\\/]/).pop() || p;
 
+async function createAudioWaveform(file: File, duration: number): Promise<number[] | undefined> {
+  if (file.size > 20 * 1024 * 1024 || duration > 300) return undefined;
+  const AudioContextConstructor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioContextConstructor) return undefined;
+  const context = new AudioContextConstructor();
+  try {
+    const decoded = await context.decodeAudioData(await file.arrayBuffer());
+    const channel = decoded.getChannelData(0);
+    const bars = 96;
+    const samplesPerBar = Math.max(1, Math.floor(channel.length / bars));
+    const peaks: number[] = [];
+    for (let index = 0; index < bars; index += 1) {
+      const start = index * samplesPerBar;
+      const end = Math.min(channel.length, start + samplesPerBar);
+      let peak = 0;
+      for (let sample = start; sample < end; sample += 1) peak = Math.max(peak, Math.abs(channel[sample]));
+      peaks.push(peak);
+    }
+    const maxPeak = Math.max(...peaks, 0.001);
+    return peaks.map(peak => Math.max(0.06, Math.min(1, peak / maxPeak)));
+  } catch {
+    return undefined;
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+}
+
 function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExportProject }: { projectId: string; projectName: string; aspectRatio: ProjectAspectRatio; onBack: () => void; onExportProject: (project: StoredProject<Clip>) => Promise<void> }) {
   const [clips, setClips] = useState<Clip[]>([]);
   const undoStack = useRef<Clip[][]>([]);
@@ -239,7 +266,8 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
       const kind = kindFrom(file.name);
       const src = URL.createObjectURL(file);
       const duration = await readBrowserMediaDuration(src, kind);
-      return { file, kind, src, duration };
+      const waveform = kind === "audio" ? await createAudioWaveform(file, duration) : undefined;
+      return { file, kind, src, duration, waveform };
     }));
     const relinked = new Map<string, Clip>();
     const additions: Clip[] = [];
@@ -258,7 +286,7 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
       cursors.set(track, start + duration);
       additions.push({
         id: crypto.randomUUID(), name: file.name, path: file.name, src, file,
-        kind, track, start, sourceIn: 0, duration, volume: 1
+        kind, track, start, sourceIn: 0, duration, volume: 1, waveform
       });
     }
     updateTimeline(old => [...old.map(c => relinked.get(c.id) ?? c), ...additions]);
