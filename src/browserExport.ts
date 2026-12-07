@@ -12,6 +12,7 @@ export type BrowserExportClip = {
   positionX?: number;
   positionY?: number;
   rotation?: number;
+  fitMode?: "contain" | "cover";
   src: string;
 };
 
@@ -99,7 +100,9 @@ function drawTransformed(
   clip: BrowserExportClip
 ) {
   if (!sourceWidth || !sourceHeight) return;
-  const fitScale = Math.min(width / sourceWidth, height / sourceHeight);
+  const fitScale = clip.fitMode === "cover"
+    ? Math.max(width / sourceWidth, height / sourceHeight)
+    : Math.min(width / sourceWidth, height / sourceHeight);
   const scale = fitScale * Math.max(0.1, Math.min(5, clip.transformScale ?? 1));
   const drawWidth = sourceWidth * scale;
   const drawHeight = sourceHeight * scale;
