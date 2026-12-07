@@ -221,10 +221,11 @@ export async function exportBrowserVideo({
     }
 
     throwIfAborted();
-    if (audioContext && audioContext.state !== "running") {
+    const audioIsRunning = () => audioContext?.state === "running";
+    if (audioContext && !audioIsRunning()) {
       await audioResume;
-      if (audioContext.state !== "running") await audioContext.resume();
-      if (audioContext.state !== "running") throw new Error("Audio browser belum aktif. Coba mulai export lagi setelah menyentuh tombol Export.");
+      if (!audioIsRunning()) await audioContext.resume();
+      if (!audioIsRunning()) throw new Error("Audio browser belum aktif. Coba mulai export lagi setelah menyentuh tombol Export.");
     }
     throwIfAborted();
     const stream = canvas.captureStream(30);
