@@ -177,6 +177,7 @@ export async function exportBrowserVideo({
   const cleanup = async () => {
     cancelAnimationFrame(frameId);
     mediaElements.forEach(element => { element.pause(); element.removeAttribute("src"); element.load(); });
+    imageElements.forEach(image => { image.src = ""; });
     imageElements.clear();
     canvasStream?.getTracks().forEach(track => track.stop());
     audioDestination?.stream.getTracks().forEach(track => track.stop());
@@ -191,17 +192,17 @@ export async function exportBrowserVideo({
         const image = new Image();
         image.decoding = "async";
         image.src = clip.src;
+        imageElements.set(clip.id, image);
         await waitForImage(image, signal);
         throwIfAborted();
-        imageElements.set(clip.id, image);
       } else {
         const video = document.createElement("video");
         video.src = clip.src;
         video.preload = "auto";
         video.playsInline = true;
         video.muted = true;
-        await waitForMedia(video, signal);
         mediaElements.set(clip.id, video);
+        await waitForMedia(video, signal);
       }
     }
 
@@ -210,6 +211,7 @@ export async function exportBrowserVideo({
       const audio = document.createElement("audio");
       audio.src = clip.src;
       audio.preload = "auto";
+      mediaElements.set(clip.id, audio);
       await waitForMedia(audio, signal);
       const source = audioContext!.createMediaElementSource(audio);
       const gain = audioContext!.createGain();
