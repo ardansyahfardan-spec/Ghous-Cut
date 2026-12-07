@@ -284,7 +284,6 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
     updateTimeline(old => old.map(c => c.id === id ? { ...c, ...patch } : c));
 
   const addTextClip = () => {
-    const laneClips = clips.filter(c => c.track === 3);
     const clip: Clip = { id: crypto.randomUUID(), name: "Teks baru", path: "", src: "", kind: "text", track: 3, start: playhead, sourceIn: 0, duration: 5, text: "Tulis teks di sini", textColor: "#ffffff", textSize: 48, textBackground: false, positionX: 0, positionY: 0 };
     updateTimeline(old => [...old, clip]);
     setSelected(clip.id); setSelectedIds([clip.id]);
@@ -614,7 +613,8 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
             })}
             {clips.filter(clip => clip.kind === "text" && activeVisualClips.some(activeClip => activeClip.id === clip.id)).map(clip => (
               <div key={clip.id} className="preview-text-layer" style={{ left: `calc(50% + ${clip.positionX ?? 0}%)`, top: `calc(50% + ${clip.positionY ?? 0}%)`, color: clip.textColor ?? "#ffffff", fontSize: `clamp(12px, ${(clip.textSize ?? 48) / 10}vw, ${(clip.textSize ?? 48) * 0.55}px)`, background: clip.textBackground ? "rgba(0,0,0,.62)" : "transparent" }}>{clip.text || "Teks baru"}</div>
-            ))}\n            {clips.filter(clip => clip.kind === "audio").map(clip => (
+            ))}
+            {clips.filter(clip => clip.kind === "audio").map(clip => (
               <audio key={clip.id} ref={element => {
                 if (element) mediaRefs.current.set(clip.id, element);
                 else mediaRefs.current.delete(clip.id);
@@ -646,7 +646,8 @@ function EditorWorkspace({ projectId, projectName, aspectRatio, onBack, onExport
             <div className="timeline-title"><span className="eyebrow">EDIT</span><h2>Timeline</h2></div>
             <div className="portrait-primary-tools" aria-label="Quick editing tools"><button className="tool-btn" onClick={splitSelected} title="Split clip" aria-label="Split clip"><Scissors size={16}/></button><button className="tool-btn" onClick={copySelected} title="Copy clips" aria-label="Copy clips"><Copy size={16}/></button></div>
              <div className="edit-tools">
-              <button className="tool-btn" onClick={addTextClip} title="Add text layer" aria-label="Add text layer"><Pencil size={16}/><span>Text</span></button>\n              <button className="tool-btn" onClick={splitSelected} title="Split clip" aria-label="Split clip"><Scissors size={16}/><span>Split</span></button>
+              <button className="tool-btn" onClick={addTextClip} title="Add text layer" aria-label="Add text layer"><Pencil size={16}/><span>Text</span></button>
+              <button className="tool-btn" onClick={splitSelected} title="Split clip" aria-label="Split clip"><Scissors size={16}/><span>Split</span></button>
               <button className="tool-btn" onClick={splitAllTracks} title="Split all tracks" aria-label="Split all tracks"><Split size={16}/><span>All</span></button>
               <button className="tool-btn" onClick={copySelected} title="Copy clips" aria-label="Copy clips"><Copy size={16}/><span>Copy</span></button>
               <button className="tool-btn" onClick={cutSelected} title="Cut clips" aria-label="Cut clips"><ClipboardX size={16}/><span>Cut</span></button>
@@ -1040,7 +1041,8 @@ export default function App() {
         </article>)}
       </div>}
     </section>
-    <input ref={projectFileInputRef} type="file" accept=".ghcut,application/json" hidden onChange={e => { const file = e.target.files?.[0]; if (file) void importProject(file); e.currentTarget.value = ""; }} />\n    {creating && <div className="project-modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) setCreating(false); }}>
+    <input ref={projectFileInputRef} type="file" accept=".ghcut,application/json" hidden onChange={e => { const file = e.target.files?.[0]; if (file) void importProject(file); e.currentTarget.value = ""; }} />
+    {creating && <div className="project-modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) setCreating(false); }}>
       <form className="project-modal" onSubmit={e => { e.preventDefault(); void startProject(); }}>
         <div className="modal-heading"><div><span className="library-kicker">NEW CREATION</span><h2>Buat proyek baru</h2></div><button type="button" onClick={() => setCreating(false)} aria-label="Tutup"><X size={18}/></button></div>
         <label className="project-name-field">Nama proyek<input autoFocus value={draftName} onChange={e => setDraftName(e.target.value)} placeholder="Contoh: Video Liburan" maxLength={70}/></label>
